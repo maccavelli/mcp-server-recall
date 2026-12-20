@@ -456,6 +456,7 @@ func renderRPCAnalytics(m model) string {
 				{"BadgerDB Cache Misses", fmt.Sprintf("%v", m.hotState.CacheMisses)},
 				{"BadgerDB Key Hits", fmt.Sprintf("%v", m.hotState.DBHits)},
 				{"BadgerDB Key Misses", fmt.Sprintf("%v", m.hotState.DBMisses)},
+				{"Empty Scans", fmt.Sprintf("%v", m.hotState.EmptyScans)},
 				{"RPC Payload Bytes", fmt.Sprintf("%v", m.hotState.RPCPayloadBytes)},
 			},
 		)
@@ -467,6 +468,7 @@ func renderRPCAnalytics(m model) string {
 				{"BadgerDB Cache Misses", fmt.Sprintf("%v", an["cache_misses"])},
 				{"BadgerDB Key Hits", fmt.Sprintf("%v", an["db_hits"])},
 				{"BadgerDB Key Misses", fmt.Sprintf("%v", an["db_misses"])},
+				{"Empty Scans", fmt.Sprintf("%v", an["empty_scans"])},
 				{"RPC Payload Bytes", fmt.Sprintf("%v", an["rpc_payload_bytes"])},
 			},
 		)

@@ -150,6 +150,7 @@ func runServe(ctx context.Context, logs *mcplib.LogBuffer, reader io.ReadCloser,
 					"misses", m.Misses,
 					"db_hits", m.DBHits, //nolint:goconst // bypass
 					"db_misses", m.DBMisses, //nolint:goconst // bypass
+					"empty_scans", m.EmptyScans, //nolint:goconst // bypass
 					"entries", m.Entries,
 					"bleve_docs", m.BleveDocs,
 				}

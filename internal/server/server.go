@@ -108,6 +108,7 @@ func NewMCPRecallServer(ctx context.Context, cfg *config.Config, store *memory.M
 			}
 
 			cacheHit, cacheMiss, dbHit, dbMiss := store.GetTelemetry()
+			emptyScans := store.GetEmptyScans()
 			gcSweeps, _, sLat, sCount, rBytes, boundViolations := store.GetExtendedTelemetry()
 			createOps, updateOps, mergeOps := store.GetWriteOps()
 
@@ -144,6 +145,7 @@ func NewMCPRecallServer(ctx context.Context, cfg *config.Config, store *memory.M
 			payload.CacheMisses = int64(cacheMiss)  //nolint:gosec // telemetry counters are bounded operational metrics
 			payload.DBHits = int64(dbHit)           //nolint:gosec // telemetry counters are bounded operational metrics
 			payload.DBMisses = int64(dbMiss)        //nolint:gosec // telemetry counters are bounded operational metrics
+			payload.EmptyScans = int64(emptyScans)  //nolint:gosec // telemetry counters are bounded operational metrics
 			payload.RPCPayloadBytes = int64(rBytes) //nolint:gosec // telemetry counters are bounded operational metrics
 			payload.AvgRPCLatencyMs = avgSearchLat
 			payload.StdioConnected = stdioConn
@@ -796,6 +798,7 @@ func (rs *MCPRecallServer) handleGetMetrics(ctx context.Context, _ *mcp.CallTool
 
 	// Wait on SWR/BadgerDB Custom Counters
 	cacheHits, cacheMisses, dbHits, dbMisses := rs.store.GetTelemetry()
+	emptyScans := rs.store.GetEmptyScans()
 	gcSweeps, gcPruned, sLat, sCount, rpcBytes, boundViolations := rs.store.GetExtendedTelemetry()
 	createOps, updateOps, mergeOps := rs.store.GetWriteOps()
 	h24, h7d, h30d := rs.store.GetTTLHorizon(ctx, rs.cfg.DefaultPurgeDays())
@@ -867,6 +870,7 @@ func (rs *MCPRecallServer) handleGetMetrics(ctx context.Context, _ *mcp.CallTool
 			"size_formatted":        fmt.Sprintf("%.2f KB", float64(size)/1024),
 			"db_hits":               dbHits,
 			"db_misses":             dbMisses,
+			"empty_scans":           emptyScans,
 			"cache_hits":            cacheHits,
 			"cache_misses":          cacheMisses,
 			"index_drift_alerts":    rs.store.DriftAlerts(),
@@ -917,6 +921,7 @@ func (rs *MCPRecallServer) handleGetMetrics(ctx context.Context, _ *mcp.CallTool
 	}
 	fmt.Fprintf(&sb, "- Size: %.2f KB\n", float64(size)/1024)
 	fmt.Fprintf(&sb, "- DB Hits: %d | Misses: %d\n", dbHits, dbMisses)
+	fmt.Fprintf(&sb, "- Empty Scans: %d\n", emptyScans)
 	fmt.Fprintf(&sb, "- Cache Hits: %d | Misses: %d\n", cacheHits, cacheMisses)
 	fmt.Fprintf(&sb, "- Write Ops: %d created, %d updated, %d merged\n", createOps, updateOps, mergeOps)
 	fmt.Fprintf(&sb, "- GC Sweeps: %d (Pruned: %d)\n", gcSweeps, gcPruned)

@@ -38,6 +38,7 @@ type CacheMetrics struct {
 	Misses     uint64         `json:"misses"`
 	DBHits     uint64         `json:"db_hits"`
 	DBMisses   uint64         `json:"db_misses"`
+	EmptyScans uint64         `json:"empty_scans"`
 	Entries    int            `json:"entries"`
 	Namespaces map[string]int `json:"namespaces"`
 	BleveDocs  uint64         `json:"bleve_docs"`
@@ -84,6 +85,7 @@ type MemoryStore struct {
 	cacheMisses     atomic.Uint64
 	dbHits          atomic.Uint64
 	dbMisses        atomic.Uint64
+	emptyScans      atomic.Uint64
 	namespaceCounts map[string]*atomic.Int64
 	// New Telemetry Hooks
 	gcSweeps           atomic.Uint64
@@ -110,6 +112,12 @@ type MemoryStore struct {
 // GetTelemetry surfaces memory and DB tier metrics.
 func (s *MemoryStore) GetTelemetry() (uint64, uint64, uint64, uint64) {
 	return s.cacheHits.Load(), s.cacheMisses.Load(), s.dbHits.Load(), s.dbMisses.Load()
+}
+
+// GetEmptyScans reports how many scan operations completed with zero results.
+// An empty scan is not a miss: it is a well-formed query over an empty domain.
+func (s *MemoryStore) GetEmptyScans() uint64 {
+	return s.emptyScans.Load()
 }
 
 // GetDBSize returns the BadgerDB LSM and Value log sizes.
@@ -198,31 +206,46 @@ func (s *MemoryStore) GetPrimitiveMetrics(uptimeSec int64) map[string]PrimitiveS
 	return out
 }
 
+// ttlHorizonBucket buckets one session's expiry position into the cumulative
+// horizons used by the TTL report. Buckets are inclusive at the upper edge:
+// everything expiring within a window — including already-overdue sessions,
+// whose delta is negative — counts in that bucket and in every wider bucket.
+// See 0010-MADR for the semantics decision.
+func ttlHorizonBucket(now, updated time.Time, purge time.Duration) (h24, h7d, h30d int) {
+	d := purge - now.Sub(updated)
+	switch {
+	case d <= 24*time.Hour:
+		return 1, 1, 1
+	case d <= 7*24*time.Hour:
+		return 0, 1, 1
+	case d <= 30*24*time.Hour:
+		return 0, 0, 1
+	default:
+		return 0, 0, 0
+	}
+}
+
 // GetTTLHorizon calculates entities nearing expiration based on the purge threshold.
+// It scans only the sessions time index — no records are decoded and no
+// telemetry counters are touched, so it is safe to call from the telemetry
+// loop and from get_metrics.
 func (s *MemoryStore) GetTTLHorizon(ctx context.Context, purgeDays int) (h24 int, h7d int, h30d int) {
-	sessionsSeq, err := s.ListSessions(ctx, "", "", "", "", "", 0)
-	if err != nil {
-		return
-	}
 	purgeDuration := time.Duration(purgeDays) * 24 * time.Hour
-	for sess := range sessionsSeq {
-		timeUntilPurge := purgeDuration - time.Since(sess.Record.UpdatedAt)
-		if timeUntilPurge < 0 {
-			h24++
-			h7d++
-			h30d++
-		} else if timeUntilPurge <= 24*time.Hour {
-			h24++
-			h7d++
-			h30d++
-		} else if timeUntilPurge <= 7*24*time.Hour {
-			h7d++
-			h30d++
-		} else if timeUntilPurge <= 30*24*time.Hour {
-			h30d++
-		}
+	now := time.Now()
+	err := s.db.View(func(txn *badger.Txn) error {
+		return forEachTimeIndexValue(ctx, txn, indexPrefix(DomainSessions, kindTime, ""),
+			func(updated time.Time) bool {
+				a, b, c := ttlHorizonBucket(now, updated, purgeDuration)
+				h24 += a
+				h7d += b
+				h30d += c
+				return true
+			})
+	})
+	if err != nil {
+		slog.Warn("GetTTLHorizon index scan failed", "error", err)
 	}
-	return
+	return h24, h7d, h30d
 }
 
 // GetTopQueries aggregates the query ring buffer and returns the top N queries by count.
@@ -1338,7 +1361,7 @@ func (s *MemoryStore) Search(ctx context.Context, query string, tagFilter string
 					slog.Warn("Memory search bleve hydration view failed", "error", viewErr)
 				}
 				if count == 0 {
-					s.cacheMisses.Add(1)
+					s.emptyScans.Add(1)
 				}
 			}, nil
 		}
@@ -1393,7 +1416,7 @@ func (s *MemoryStore) Search(ctx context.Context, query string, tagFilter string
 				}
 			}
 		} else {
-			s.cacheMisses.Add(1)
+			s.emptyScans.Add(1)
 			if bleveWasUnavailable {
 				slog.Warn("Search index unavailable and fallback scan returned empty results", "query", query, "tag_filter", tagFilter)
 			}
@@ -1932,12 +1955,8 @@ func (s *MemoryStore) GetRecent(ctx context.Context, count int) ([]*SearchResult
 			})
 	})
 
-	if err == nil {
-		if len(results) > 0 {
-			s.dbHits.Add(uint64(len(results)))
-		} else {
-			s.dbMisses.Add(1)
-		}
+	if err == nil && len(results) == 0 {
+		s.emptyScans.Add(1)
 	}
 	return results, err
 }
@@ -1957,11 +1976,10 @@ func (s *MemoryStore) ListKeys(ctx context.Context) (iter.Seq[*SearchResult], er
 			err := forEachIndexedRecord(ctx, txn, indexPrefix(DomainMemories, kindTime, ""), false,
 				func(originalKey string, rec *Record) bool {
 					count++
-					s.dbHits.Add(1)
 					return yield(&SearchResult{Key: originalKey, Record: rec})
 				})
 			if count == 0 {
-				s.dbMisses.Add(1)
+				s.emptyScans.Add(1)
 			}
 			return err
 		}); viewErr != nil {
@@ -2037,7 +2055,6 @@ func (s *MemoryStore) ListSessions(ctx context.Context, domain, projectID, serve
 					return true
 				}
 				count++
-				s.dbHits.Add(1)
 				if !yield(&SearchResult{Key: actualKey, Record: rec}) {
 					return false
 				}
@@ -2048,7 +2065,7 @@ func (s *MemoryStore) ListSessions(ctx context.Context, domain, projectID, serve
 				return limit > 0 || count < 500
 			})
 			if count == 0 {
-				s.dbMisses.Add(1)
+				s.emptyScans.Add(1)
 			}
 			return err
 		}); viewErr != nil {
@@ -2111,7 +2128,7 @@ func (s *MemoryStore) SearchSessions(ctx context.Context, domain, query, project
 					slog.Warn("Session search bleve hydration view failed", "error", viewErr)
 				}
 				if count == 0 {
-					s.cacheMisses.Add(1)
+					s.emptyScans.Add(1)
 				}
 			}, nil
 		}
@@ -2147,8 +2164,11 @@ func (s *MemoryStore) SearchSessions(ctx context.Context, domain, query, project
 					break
 				}
 			}
-		} else {
-			s.cacheMisses.Add(1)
+		} else if len(candidates) > 0 {
+			// Ranking filtered everything out; the inner ListSessions scan
+			// counted the empty case already, so only count when it saw
+			// records.
+			s.emptyScans.Add(1)
 		}
 	}, nil
 }
@@ -2199,6 +2219,7 @@ func (s *MemoryStore) GetMetrics() CacheMetrics {
 	metrics.Misses = s.cacheMisses.Load()
 	metrics.DBHits = s.dbHits.Load()
 	metrics.DBMisses = s.dbMisses.Load()
+	metrics.EmptyScans = s.emptyScans.Load()
 	metrics.Namespaces = make(map[string]int, len(s.namespaceCounts))
 	for domain, counter := range s.namespaceCounts {
 		metrics.Namespaces[domain] = int(counter.Load())
@@ -2652,6 +2673,7 @@ func (s *MemoryStore) GetBatch(ctx context.Context, keys []string) (map[string]*
 			item, err := txn.Get([]byte(key))
 			if err != nil {
 				if errors.Is(err, badger.ErrKeyNotFound) {
+					s.dbMisses.Add(1)
 					missing = append(missing, key)
 					continue
 				}
@@ -2667,6 +2689,7 @@ func (s *MemoryStore) GetBatch(ctx context.Context, keys []string) (map[string]*
 				return nil
 			}); err != nil {
 				slog.Warn("Corrupted entry in batch read, treating as missing", "key", key, "error", err)
+				s.dbMisses.Add(1)
 				missing = append(missing, key)
 			}
 		}
@@ -2991,7 +3014,7 @@ func (s *MemoryStore) SearchDomain(ctx context.Context, q SearchDomainQuery) (it
 					slog.Warn("Domain search bleve hydration view failed", "domain", q.TargetDomain, "error", viewErr)
 				}
 				if count == 0 {
-					s.cacheMisses.Add(1)
+					s.emptyScans.Add(1)
 				}
 			}, nil
 		}
@@ -3053,7 +3076,7 @@ func (s *MemoryStore) SearchDomain(ctx context.Context, q SearchDomainQuery) (it
 				}
 			}
 		} else {
-			s.cacheMisses.Add(1)
+			s.emptyScans.Add(1)
 		}
 	}, nil
 }

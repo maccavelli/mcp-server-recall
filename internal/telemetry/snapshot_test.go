@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -108,4 +110,64 @@ func TestTopNCategories(t *testing.T) {
 		t.Error("expected non-empty categories")
 	}
 	// We could assert "d", "b", "c", "a" order but we just need coverage here
+}
+
+func TestSnapshotCarriesEmptyScans(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("MCP_RECALL_DBPATH", tmpDir)
+	cfg := config.New("1.0.0-test")
+
+	store, err := memory.NewMemoryStore(context.Background(), tmpDir, "", 0, config.New("test").BatchSettings())
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+	defer store.Close()
+
+	logStream := func() string { return "test log line" }
+	WriteSnapshot(cfg, store, logStream, nil, nil)
+
+	data, err := os.ReadFile(tmpDir + "/telemetry.ring")
+	if err != nil {
+		t.Fatalf("failed to read telemetry.ring: %v", err)
+	}
+	line, _, _ := bytes.Cut(data, []byte("\n"))
+	var doc map[string]any
+	if err := json.Unmarshal(line, &doc); err != nil {
+		t.Fatalf("snapshot is not valid JSON: %v", err)
+	}
+	analytics, ok := doc["analytics"].(map[string]any)
+	if !ok {
+		t.Fatal("snapshot has no analytics object")
+	}
+	if _, ok := analytics["empty_scans"]; !ok {
+		t.Error("analytics.empty_scans missing from snapshot")
+	}
+	if _, ok := analytics["db_misses"]; !ok {
+		t.Error("analytics.db_misses missing from snapshot")
+	}
+}
+
+func TestSnapshotDoesNotSelfCount(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("MCP_RECALL_DBPATH", tmpDir)
+	cfg := config.New("1.0.0-test")
+
+	store, err := memory.NewMemoryStore(context.Background(), tmpDir, "", 0, config.New("test").BatchSettings())
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+	defer store.Close()
+
+	_, _, dbHits0, dbMisses0 := store.GetTelemetry()
+	empty0 := store.GetEmptyScans()
+
+	logStream := func() string { return "test log line" }
+	WriteSnapshot(cfg, store, logStream, nil, nil)
+
+	_, _, dbHits1, dbMisses1 := store.GetTelemetry()
+	empty1 := store.GetEmptyScans()
+	if dbHits0 != dbHits1 || dbMisses0 != dbMisses1 || empty0 != empty1 {
+		t.Errorf("WriteSnapshot moved counters: hits %d->%d dbMiss %d->%d empty %d->%d",
+			dbHits0, dbHits1, dbMisses0, dbMisses1, empty0, empty1)
+	}
 }

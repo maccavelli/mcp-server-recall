@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -226,6 +227,37 @@ func forEachIndexedRecord(ctx context.Context, txn *badger.Txn, prefix []byte, r
 			continue // orphaned index entry
 		}
 		if !fn(recordKey, rec) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// forEachTimeIndexValue scans a time-index prefix and yields each entry's
+// indexed timestamp without decoding any record. It exists for aggregate
+// scans (e.g. the TTL horizon) that need the timestamp and nothing else.
+// Malformed entries are skipped. Returning false from fn stops the scan.
+func forEachTimeIndexValue(ctx context.Context, txn *badger.Txn, prefix []byte, fn func(updated time.Time) bool) error {
+	opts := badger.DefaultIteratorOptions
+	opts.PrefetchValues = false
+	it := txn.NewIterator(opts)
+	defer it.Close()
+
+	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		_, kind, value, _, ok := decodeIndexKey(it.Item().Key())
+		if !ok || kind != kindTime {
+			continue
+		}
+		nanos, err := strconv.ParseUint(value, 16, 64)
+		if err != nil {
+			continue
+		}
+		if !fn(time.Unix(0, int64(nanos))) { //nolint:gosec // wraparound is expected beyond uint64 range and irrelevant to bucketing
 			return nil
 		}
 	}

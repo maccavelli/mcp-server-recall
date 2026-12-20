@@ -38,6 +38,7 @@ type AnalyticsStats struct {
 	CacheMisses     uint64                          `json:"cache_misses"`
 	DBHits          uint64                          `json:"db_hits"`
 	DBMisses        uint64                          `json:"db_misses"`
+	EmptyScans      uint64                          `json:"empty_scans"`
 	AvgRPCLatencyMs int64                           `json:"avg_rpc_latency_ms"`
 	RPCPayloadBytes uint64                          `json:"rpc_payload_bytes"`
 	Primitives      map[string]memory.PrimitiveStat `json:"primitives"`
@@ -243,6 +244,7 @@ func WriteSnapshot(cfg *config.Config, store *memory.MemoryStore, logStream func
 			CacheMisses:     cacheMiss,
 			DBHits:          dbHit,
 			DBMisses:        dbMiss,
+			EmptyScans:      store.GetEmptyScans(),
 			AvgRPCLatencyMs: avgSearchLat,
 			RPCPayloadBytes: rpcBytes,
 			Primitives:      primitives,

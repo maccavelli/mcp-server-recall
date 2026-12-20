@@ -33,6 +33,7 @@ type MetricPayload struct {
 	CacheMisses     int64   `json:"cache_misses"`
 	DBHits          int64   `json:"db_hits"`
 	DBMisses        int64   `json:"db_misses"`
+	EmptyScans      int64   `json:"empty_scans"`
 	RPCPayloadBytes int64   `json:"rpc_payload_bytes"`
 	AvgRPCLatencyMs float64 `json:"avg_rpc_latency_ms"` // Changed to match standard but dashboard receives it fine
 

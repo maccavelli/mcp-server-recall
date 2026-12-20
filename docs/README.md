@@ -33,6 +33,10 @@ This tree holds three kinds of document:
 | 0008 | PLAN | [0008-PLAN: Pass `BUILD_KIND=release` in the tag build, hold it with a check, correct the checksum snippet, and prepare `v2.1.2`](decisions/0008-PLAN-stamp-tag-builds-as-release-builds-and-fix-checksum-snippet.md) | in-progress |
 | 0009 | MADR | [Adopt the fleet agent workspace and move records 0001-0008 under docs/decisions](decisions/0009-MADR-adopt-fleet-workspace-scaffold.md) | accepted |
 | 0009 | PLAN | [Implement the fleet agent workspace for mcp-server-recall](decisions/0009-PLAN-adopt-fleet-workspace-scaffold.md) | implemented |
+| 0010 | MADR | [Count database misses only for absent point lookups, not for empty scans](decisions/0010-MADR-empty-scans-are-not-misses.md) | accepted |
+| 0010 | PLAN | [Make the database-miss counter mean absent key, account empty scans, decouple the TTL horizon](decisions/0010-PLAN-empty-scans-are-not-misses.md) | implemented |
+| 0011 | MADR | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-MADR-bump-badger-bleve-and-otel.md) | proposed |
+| 0011 | PLAN | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-PLAN-bump-badger-bleve-and-otel.md) | proposed |
 
 ## I want to…
 

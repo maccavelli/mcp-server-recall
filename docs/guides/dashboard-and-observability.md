@@ -150,8 +150,9 @@ The log-level value is not dynamically measured.
 
 | Counter | Source |
 |---|---|
-| Cache hits/misses | In-process key/cache paths in `MemoryStore` |
-| DB hits/misses | Badger lookup outcomes |
+| Cache hits/misses | Per-result cache hits; `cache_misses` is unused (zero-result searches count as empty scans, below) |
+| DB hits/misses | Badger point lookups: `db_misses` increments only when a requested key does not exist |
+| Empty scans | Scans (`ListSessions`, `ListKeys`, `GetRecent`, searches) that returned zero records (`empty_scans`); never counted as misses |
 | Bleve documents | Bleve `DocCount` |
 | Drift alerts | Background sampled keys missing from Bleve |
 | Search queries/latency | Successful search handlers |

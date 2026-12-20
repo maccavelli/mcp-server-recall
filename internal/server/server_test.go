@@ -473,3 +473,43 @@ func TestHandlers_Coverage(t *testing.T) {
 	srv.handleSaveToRecall(ctx, makeReq(`{"key":"1"}`), SaveToRecallInput{Key: "1"})
 	srv.handleUniversalList(ctx, makeReq(`{}`), UniversalListInput{})
 }
+
+func TestGetMetricsDoesNotSelfCount(t *testing.T) {
+	srv, _, cleanup := createTestServer(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	readStorage := func() (dbMisses, emptyScans uint64) {
+		res, _, err := srv.handleGetMetrics(ctx, makeReq(`{}`), GetMetricsInput{})
+		if err != nil || res.IsError {
+			t.Fatalf("handleGetMetrics failed: %v", err)
+		}
+		structured, ok := res.StructuredContent.(map[string]any)
+		if !ok {
+			t.Fatalf("structured content has unexpected type %T", res.StructuredContent)
+		}
+		data, ok := structured["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("data has unexpected type %T", structured["data"])
+		}
+		storage, ok := data["storage"].(map[string]any)
+		if !ok {
+			t.Fatalf("storage has unexpected type %T", data["storage"])
+		}
+		dbMisses, ok1 := storage["db_misses"].(uint64)
+		escans, ok2 := storage["empty_scans"].(uint64)
+		if !ok1 || !ok2 {
+			t.Fatalf("storage missing numeric db_misses/empty_scans: %v", storage)
+		}
+		return dbMisses, escans
+	}
+
+	db1, esc1 := readStorage()
+	db2, esc2 := readStorage()
+	if db1 != db2 {
+		t.Errorf("db_misses moved across get_metrics calls: %v -> %v", db1, db2)
+	}
+	if esc1 != esc2 {
+		t.Errorf("empty_scans moved across get_metrics calls: %v -> %v", esc1, esc2)
+	}
+}
