@@ -18,7 +18,7 @@ var (
 
 	// RealStdout carefully preserves standard out for JSON-RPC transport constraints.
 	// Initialized at package load so subcommands dispatched before Execute() still see it.
-	RealStdout *os.File = os.Stdout
+	RealStdout = os.Stdout
 )
 
 // RootCmd intercepts all runtime behaviors cleanly

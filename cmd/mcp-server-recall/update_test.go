@@ -82,6 +82,7 @@ func TestUpdateStreamsRouteJSONToRealStdout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer f.Close() // windows: the TempDir cleanup runs before the file may be collected
 	RealStdout = f
 
 	o := updateStreams()
