@@ -35,8 +35,8 @@ This tree holds three kinds of document:
 | 0009 | PLAN | [Implement the fleet agent workspace for mcp-server-recall](decisions/0009-PLAN-adopt-fleet-workspace-scaffold.md) | implemented |
 | 0010 | MADR | [Count database misses only for absent point lookups, not for empty scans](decisions/0010-MADR-empty-scans-are-not-misses.md) | accepted |
 | 0010 | PLAN | [Make the database-miss counter mean absent key, account empty scans, decouple the TTL horizon](decisions/0010-PLAN-empty-scans-are-not-misses.md) | implemented |
-| 0011 | MADR | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-MADR-bump-badger-bleve-and-otel.md) | proposed |
-| 0011 | PLAN | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-PLAN-bump-badger-bleve-and-otel.md) | proposed |
+| 0011 | MADR | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-MADR-bump-badger-bleve-and-otel.md) | accepted |
+| 0011 | PLAN | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-PLAN-bump-badger-bleve-and-otel.md) | implemented |
 
 ## I want to…
 
