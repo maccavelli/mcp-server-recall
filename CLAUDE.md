@@ -115,7 +115,7 @@ docs/reports/NNNN-GATES-short-slug.md
 
 ## Pre-add checks
 
-- Before staging, run `scripts/go-precheck.sh` on the changed Go files.
+- Before staging, run `python3 scripts/go_precheck.py` on the changed Go files.
 - Before every commit, run `make check-records` and `make markdownlint`.
 - A file that fails is not committed.
 

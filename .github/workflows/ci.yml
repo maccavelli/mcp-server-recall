@@ -113,8 +113,7 @@ jobs:
       - name: Release build flags
         run: |
           set -euo pipefail
-          shellcheck -s sh scripts/check_release_flags.sh
-          sh scripts/check_release_flags.sh
+          python3 scripts/check_release_flags.py
 
       - name: Build release binaries
         id: build

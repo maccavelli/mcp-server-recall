@@ -37,6 +37,10 @@ This tree holds three kinds of document:
 | 0010 | PLAN | [Make the database-miss counter mean absent key, account empty scans, decouple the TTL horizon](decisions/0010-PLAN-empty-scans-are-not-misses.md) | implemented |
 | 0011 | MADR | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-MADR-bump-badger-bleve-and-otel.md) | accepted |
 | 0011 | PLAN | [Bump badger, bleve, the OpenTelemetry modules and x/text](decisions/0011-PLAN-bump-badger-bleve-and-otel.md) | implemented |
+| 0012 | MADR | [Adopt go-selfupdate-lib for the self-update path](decisions/0012-MADR-adopt-go-selfupdate-lib-for-self-update.md) | accepted |
+| 0012 | PLAN | [Adopt go-selfupdate-lib for the self-update path](decisions/0012-PLAN-adopt-go-selfupdate-lib-for-self-update.md) | accepted |
+| 0013 | MADR | [Rewrite the repository's tooling shell scripts in Python](decisions/0013-MADR-rewrite-tooling-scripts-in-python.md) | accepted |
+| 0013 | PLAN | [Rewrite the repository's tooling shell scripts in Python](decisions/0013-PLAN-rewrite-tooling-scripts-in-python.md) | implemented |
 
 ## I want to…
 
