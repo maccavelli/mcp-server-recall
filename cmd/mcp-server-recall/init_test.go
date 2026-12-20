@@ -15,9 +15,7 @@ func TestEnsureInitialized_FirstRun(t *testing.T) {
 	Cfg = config.New("test-init-firstrun")
 
 	// Silence stderr
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	if err := ensureInitialized(false); err != nil {
 		t.Fatalf("ensureInitialized failed: %v", err)
@@ -47,9 +45,7 @@ func TestEnsureInitialized_ForceOverwrite(t *testing.T) {
 	Cfg = config.New("test-init-overwrite-yes")
 
 	// Silence stderr
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	// Create initial config
 	if err := ensureInitialized(false); err != nil {

@@ -11,6 +11,22 @@ import (
 	"github.com/maccavelli/mcp-server-recall/internal/config"
 )
 
+// silenceStderr replaces os.Stderr with a handle on the null device for the
+// duration of a test. Unlike os.NewFile(0, os.DevNull), which aliases fd 0
+// and lets the garbage collector close stdin (or whatever fd the runtime
+// recycles into that slot), this opens a fresh descriptor.
+func silenceStderr(t *testing.T) {
+	t.Helper()
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open devnull: %v", err)
+	}
+	t.Cleanup(func() { _ = devNull.Close() })
+	orig := os.Stderr
+	os.Stderr = devNull
+	t.Cleanup(func() { os.Stderr = orig })
+}
+
 func TestConfigureCommand_Sandboxed(t *testing.T) {
 	// 1. Enforce strict sandboxing of the platform config root
 	base := sandboxConfigDir(t)
@@ -19,9 +35,7 @@ func TestConfigureCommand_Sandboxed(t *testing.T) {
 	Cfg = config.New("test-sandboxed")
 
 	// 2. Silence test output noise strictly
-	originalStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = originalStderr }()
+	silenceStderr(t)
 
 	// 3. Pre-create the config file via init (required by the configure guard)
 	if err := ensureInitialized(true); err != nil {
@@ -64,9 +78,7 @@ func TestConfigure_EncryptDBTrueGeneratesKey(t *testing.T) {
 	encryptDBFlag = "true"
 	t.Cleanup(func() { encryptDBFlag = "" })
 
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	if err := configureCmd.RunE(configureCmd, []string{}); err != nil {
 		t.Fatalf("configure --encrypt-db=true: %v", err)
@@ -103,9 +115,7 @@ func TestConfigure_EncryptDBFalseBlankKey(t *testing.T) {
 	encryptDBFlag = "false"
 	t.Cleanup(func() { encryptDBFlag = "" })
 
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	if err := configureCmd.RunE(configureCmd, []string{}); err != nil {
 		t.Fatalf("configure --encrypt-db=false: %v", err)

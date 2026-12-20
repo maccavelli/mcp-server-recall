@@ -13,9 +13,7 @@ func TestConfigure_MaterializesBadgerManifest(t *testing.T) {
 	base := sandboxConfigDir(t)
 	Cfg = config.New("test-materialize")
 
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	work := t.TempDir()
 	t.Chdir(work)
@@ -58,9 +56,7 @@ func TestConfigure_RecreatesMissingDataDir(t *testing.T) {
 	_ = sandboxConfigDir(t)
 	Cfg = config.New("test-recreate-datadir")
 
-	origStderr := os.Stderr
-	os.Stderr = os.NewFile(0, os.DevNull)
-	defer func() { os.Stderr = origStderr }()
+	silenceStderr(t)
 
 	if err := ensureInitialized(false); err != nil {
 		t.Fatalf("ensureInitialized: %v", err)
