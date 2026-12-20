@@ -16,8 +16,9 @@ var (
 	// Cfg provides thread-safe access to Viper values
 	Cfg *config.Config
 
-	// RealStdout carefully preserves standard out for JSON-RPC transport constraints
-	RealStdout *os.File
+	// RealStdout carefully preserves standard out for JSON-RPC transport constraints.
+	// Initialized at package load so subcommands dispatched before Execute() still see it.
+	RealStdout *os.File = os.Stdout
 )
 
 // RootCmd intercepts all runtime behaviors cleanly
@@ -36,7 +37,6 @@ var RootCmd = &cobra.Command{
 // as exit 10 rather than a generic failure (MADR 0005).
 func Execute() error {
 	// CRITICAL constraint: Steal os.Stdout to forbid Cobra usage-printing corruption
-	RealStdout = os.Stdout
 	os.Stdout = os.Stderr
 	RootCmd.SetOut(os.Stderr)
 	RootCmd.SetErr(os.Stderr)
@@ -55,13 +55,9 @@ func init() {
 	// selfupdate.skip-config opts out. A child's own PersistentPreRunE would
 	// override this one, so no child defines one.
 	RootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if cmd.Annotations[skipConfigAnnotation] == skipConfigValue {
-			return nil
-		}
 		initConfig()
 		return nil
 	}
-	RootCmd.AddCommand(newUpdateCmd())
 }
 
 func initConfig() {

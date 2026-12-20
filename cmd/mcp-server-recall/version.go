@@ -1,20 +1,15 @@
 // Package main provides functionality for the main subsystem.
 package main
 
-import "strings"
+import (
+	"strings"
 
-// RawVersion is the build-time version of the Recall MCP server. It defaults
-// to "dev" so a binary built outside a tag release can never be mistaken for
-// one: the previous hard-coded "v2.0.0" was the current latest tag, so every
-// local build claimed to BE the newest release and self-update would have
-// believed it was permanently up to date.
-var RawVersion = "dev"
+	"github.com/maccavelli/go-selfupdate-lib/buildinfo"
+)
 
-// RawBuildKind is "release" only for a tag build. A bool cannot be set with
-// the Go linker's -X flag, so this is a string and only that exact value
-// counts; anything else is a local build that update refuses to replace
-// without --force.
-var RawBuildKind = "local"
-
-// Version is RawVersion without its optional v prefix.
-var Version = strings.TrimPrefix(RawVersion, "v")
+// Version is the binary's version without its optional leading v. It is the
+// version the release build stamps into the go-selfupdate-lib buildinfo
+// package; a binary built outside the release pipeline reports whatever
+// buildinfo resolves to ("dev" or the module's version), so a local build can
+// never be mistaken for a release.
+var Version = strings.TrimPrefix(buildinfo.Identity().Current(), "v")

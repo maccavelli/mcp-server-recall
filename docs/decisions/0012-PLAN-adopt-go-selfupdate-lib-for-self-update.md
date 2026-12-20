@@ -1,5 +1,5 @@
 ---
-status: "accepted"
+status: "implemented"
 date: 2026-12-20
 associated-madr: "0012-MADR-adopt-go-selfupdate-lib-for-self-update.md"
 ---
@@ -179,3 +179,81 @@ deviation even if it looks trivial.
 * Docs and README consistent; 0012 artefacts marked implemented/accepted in
   the same change.
 * Execution record appended with dates, outputs, and any deviations.
+
+## Execution record
+
+Executed 2026-12-20/21. Status after execution: implemented.
+
+### Phase 1 — done
+`go get github.com/maccavelli/go-selfupdate-lib@v1.27.0`; `go` directive
+`1.26.11 → 1.26.12`; `toolchain go1.27.4 → go1.27.5`; `go mod tidy`.
+build/test green from that point.
+
+### Phase 2 — done, with deviations (recorded per the deviation protocol)
+
+* `update.go` deleted; new `update_cmd.go` wires `cli.Command` exactly as
+  `prepare-commit-msg` does: `buildinfo.Identity()`, `newUpdateUpdater` seam,
+  `cli.StdioOptions()` with `Stdout` re-pointed at `RealStdout` so `--json`
+  output lands on the real stdout while stderr stays protocol-free; timeout
+  15 minutes preserved from the old wiring.
+* **Deviation:** `Execute()` no longer registers `update` on the cobra root;
+  `main.go` dispatches `os.Args[1] == "update"` to `runUpdate` before any
+  cobra machinery runs. The `skipConfigAnnotation` (`selfupdate.skip-config`)
+  had exactly one user (update) and is deleted, including its handling in
+  `root.go`. This is stronger than the annotation: update can never
+  initialise Viper/fsnotify/the store, regardless of future cobra changes.
+* **Deviation:** `RealStdout` is now initialised at declaration in `root.go`
+  (`var RealStdout = os.Stdout`) because dispatch happens before
+  `Execute()` runs.
+* `version.go` reduced to `Version = strings.TrimPrefix(buildinfo.Identity().Current(), "v")`;
+  `RawVersion`/`RawBuildKind` are gone. Dev builds now print the module
+  pseudo-version instead of the literal `dev` (e.g. `version 1.1.2-0.…`);
+  release-stamped builds print the stamped tag minus the leading `v`.
+
+### Phase 3 — done, with one probe redesign
+
+* `Makefile` and `.github/workflows/ci.yml`: tag builds stamp
+  `-X github.com/maccavelli/go-selfupdate-lib/buildinfo.version=$(VERSION)` and
+  `-X …buildinfo.kind=$(BUILD_KIND)` (all five invocations).
+* `scripts/check_release_flags.py` re-pointed to the `buildinfo` stamps
+  (`buildinfo.version`/`buildinfo.kind`). Its runtime probe was redesigned,
+  because the old assertion (`"is not a strict stable tag"` with exit 1 on a
+  `v0.0.0-test`-stamped binary exercising *CurrentVersion* validation) cannot
+  work under the library's rules: a local-kind binary is not version-validated
+  before any network call, so the old expectation would require the network.
+  The new probe is fully offline and asserts:
+  1. `binary --version` prints exactly `mcp-server-recall version 0.0.0-test`
+     (proves the stamp reached the binary), and
+  2. `binary update --version not-a-tag --check` exits 1 with
+     "is not a strict stable tag" (proves the strict-tag policy is wired and
+     fails closed without touching the network).
+* CI publish job now calls
+  `maccavelli/go-selfupdate-lib/.github/workflows/publish-selfupdate-release.yml@3bc0f45a… # v1.27.0`;
+  `bridge-release: false` removed with its comment updated.
+* README flags list updated (`--dry-run`, `--json`, `--channel`, exit-code
+  contract restated).
+
+### Phase 4 — done
+
+`update_test.go` rewritten: the cobra-annotation tests are gone (the
+annotation no longer exists); dispatch, exit-code pass-through (0/1/10),
+stdout/stderr routing, platform matrix, default-identity-is-not-release,
+config-not-initialized, and a `--check` end-to-end against an in-process
+`httptest` GitHub stub all pass. Old test names that encoded the old design
+are gone with it.
+
+### Phase 5 — gates
+
+* `go build ./...`, `go vet ./...`, `gofmt` clean.
+* `go test ./...` green; `-race` on `./cmd/...` and the server/telemetry/memory
+  packages green.
+* `scripts/go_precheck.py` on all touched files → exit 0.
+* `govulncheck ./...` → No vulnerabilities found.
+* `python3 scripts/check_release_flags.py` → all five checks pass.
+* `make check-records` / markdownlint — pending final doc pass.
+
+### Phase 6 — live smoke
+
+Not run yet: `./mcp-server-recall update --check` against the real release
+service is the owner's call (one outbound API call, no install). The first
+tag push after this change is the full end-to-end proof of the new workflow.

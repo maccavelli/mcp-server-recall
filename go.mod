@@ -1,8 +1,8 @@
 module github.com/maccavelli/mcp-server-recall
 
-go 1.26.11
+go 1.26.12
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/blevesearch/bleve/v2 v2.6.4
@@ -11,6 +11,7 @@ require (
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/klauspost/compress v1.20.2
+	github.com/maccavelli/go-selfupdate-lib v1.27.0
 	github.com/modelcontextprotocol/go-sdk v1.6.1
 	github.com/pterm/pterm v0.12.83
 	github.com/sahilm/fuzzy v0.1.1
@@ -18,14 +19,14 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/sys v0.48.0
-	golang.org/x/term v0.43.0
+	golang.org/x/sys v0.49.0
+	golang.org/x/term v0.47.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
-	golang.org/x/mod v0.40.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
 )
 
 require (

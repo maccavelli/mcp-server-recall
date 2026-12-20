@@ -5,12 +5,12 @@ Holds docs/0008-MADR-stamp-tag-builds-as-release-builds-and-fix-checksum-snippet
 
   * the workflow's `make build-all` line must pass BUILD_KIND=release;
   * `make -n build-all VERSION=v0.0.0-test BUILD_KIND=release` must expand to
-    four `go build` invocations all stamping RawBuildKind=release;
+    four `go build` invocations all stamping buildinfo.kind=release;
   * plain `make -n build-all VERSION=v1.2.3` must expand to four builds all
-    stamping RawBuildKind=local;
-  * where a host can build the binary, a release-stamped binary's
-    `update --check` must fail the strict version check (i.e. it proves the
-    binary is a release build) instead of reaching the network.
+    stamping buildinfo.kind=local;
+  * where a host can build the binary, the built binary must report the
+    stamped version, and its `update --version not-a-tag --check` must fail
+    the strict tag policy before any network call.
 
 Usage: scripts/check_release_flags.py [ROOT]
 
@@ -77,8 +77,8 @@ def check_release_stamps(root: Path, failures: list[str]) -> None:
         failures.append("expansion")
         return
     builds = count_lines(out, "go build")
-    rel = count_lines(out, "main.RawBuildKind=release")
-    loc = count_lines(out, "main.RawBuildKind=local")
+    rel = count_lines(out, "buildinfo.kind=release")
+    loc = count_lines(out, "buildinfo.kind=local")
     if builds == 4 and rel == 4 and loc == 0:
         ok("the workflow's command stamps release on all 4 targets")
     else:
@@ -92,8 +92,8 @@ def check_default_stays_local(root: Path, failures: list[str]) -> None:
         fail(f"make -n build-all (default) failed: {out.strip()}")
         failures.append("default")
         return
-    rel = count_lines(out, "main.RawBuildKind=release")
-    loc = count_lines(out, "main.RawBuildKind=local")
+    rel = count_lines(out, "buildinfo.kind=release")
+    loc = count_lines(out, "buildinfo.kind=local")
     if rel == 0 and loc == 4:
         ok("a tag-shaped VERSION without BUILD_KIND stays local on all 4 targets")
     else:
@@ -127,8 +127,18 @@ def check_runtime_probe(root: Path, failures: list[str]) -> None:
             return
         env = {"PATH": "/usr/bin:/bin", "HOME": str(Path(tmp) / "home"), "TMPDIR": tmp}
         Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
+        bin_path = str(Path(tmp) / "dist" / binary)
+
+        version = subprocess.run([bin_path, "--version"], capture_output=True, text=True, env=env, check=False)
+        version_out = (version.stdout + version.stderr).strip()
+        if version_out != "mcp-server-recall version 0.0.0-test":
+            fail(f"built binary reports {version_out!r}, want 'mcp-server-recall version 0.0.0-test'")
+            failures.append("probe-version")
+        else:
+            ok("built binary reports the stamped version")
+
         proc = subprocess.run(
-            [str(Path(tmp) / "dist" / binary), "update", "--check"],
+            [bin_path, "update", "--version", "not-a-tag", "--check"],
             capture_output=True,
             text=True,
             env=env,
@@ -136,9 +146,9 @@ def check_runtime_probe(root: Path, failures: list[str]) -> None:
         )
         combined = proc.stdout + proc.stderr
         if "is not a strict stable tag" in combined and proc.returncode == 1:
-            ok(f"built {binary} is a release build (update --check fails version validation first)")
+            ok(f"built {binary} enforces the strict tag policy offline")
         else:
-            fail(f"built binary is not a release build (exit {proc.returncode}): {combined.strip()[:200]}")
+            fail(f"built binary did not enforce the strict tag policy (exit {proc.returncode}): {combined.strip()[:200]}")
             failures.append("probe")
 
 

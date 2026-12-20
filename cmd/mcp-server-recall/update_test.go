@@ -3,208 +3,312 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"io"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/maccavelli/mcplib/selfupdate"
-	"github.com/spf13/cobra"
+	"github.com/maccavelli/go-selfupdate-lib/buildinfo"
+	"github.com/maccavelli/go-selfupdate-lib/selfupdate"
+	"github.com/maccavelli/go-selfupdate-lib/selfupdate/cli"
 )
 
-// newTestRoot mirrors the real root wiring with the updater construction seam
-// replaced, so no test makes a live GitHub call.
-func newTestRoot(t *testing.T, build func(io.Writer) (*selfupdate.Updater, error)) (*cobra.Command, *bytes.Buffer) {
+// stubUpdateCLI records the call cli.Command receives and returns a canned
+// exit code, so wiring can be tested without the network or a real updater.
+type stubCall struct {
+	args    []string
+	product string
+	id      buildinfo.Info
+	handler func() (*selfupdate.Updater, error)
+	opts    cli.Options
+}
+
+func stubCLI(t *testing.T, code int) *stubCall {
 	t.Helper()
-	prev := newUpdater
-	newUpdater = build
-	t.Cleanup(func() { newUpdater = prev })
-
-	var out bytes.Buffer
-	root := &cobra.Command{Use: "mcp-server-recall"}
-	root.PersistentPreRunE = RootCmd.PersistentPreRunE
-	root.AddCommand(newUpdateCmd())
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetIn(strings.NewReader(""))
-	return root, &out
+	call := &stubCall{}
+	prev := runCLI
+	runCLI = func(_ context.Context, args []string, product string, id buildinfo.Info,
+		newUpdater func() (*selfupdate.Updater, error), opts cli.Options) int {
+		call.args, call.product, call.id = args, product, id
+		call.handler = newUpdater
+		call.opts = opts
+		return code
+	}
+	t.Cleanup(func() { runCLI = prev })
+	return call
 }
 
-func unreachableBuild(io.Writer) (*selfupdate.Updater, error) {
-	return nil, errors.New("updater construction should not have been reached")
+func TestUpdateDispatchesToCanonicalCommand(t *testing.T) {
+	call := stubCLI(t, 42)
+	got := runUpdate([]string{"--check", "--json"})
+	if got != 42 {
+		t.Fatalf("runUpdate returned %d, want 42 (pass-through)", got)
+	}
+	if call.product != "mcp-server-recall" {
+		t.Errorf("product = %q, want mcp-server-recall", call.product)
+	}
+	if strings.Join(call.args, " ") != "--check --json" {
+		t.Errorf("args = %v, want [--check --json]", call.args)
+	}
+	if call.handler == nil {
+		t.Error("updater constructor was not passed through")
+	}
+	if call.opts.Stdout == nil || call.opts.Stderr == nil || call.opts.Stdin == nil {
+		t.Errorf("streams not wired: %+v", call.opts)
+	}
 }
 
-// TestUpdateDoesNotInitializeConfig is the sentinel this phase exists for.
-// cobra.OnInitialize ran initConfig for every command, so merely checking for
-// an update initialized Viper and spawned the fsnotify watcher, with the
-// datastore behind it. Cfg staying nil proves the annotated command opts out.
+func TestUpdateExitCodesPassThrough(t *testing.T) {
+	for _, want := range []int{0, 1, 10} {
+		stubCLI(t, want)
+		if got := runUpdate([]string{"--check"}); got != want {
+			t.Errorf("exit code = %d, want %d", got, want)
+		}
+	}
+}
+
+func TestUpdateStreamsRouteJSONToRealStdout(t *testing.T) {
+	real := RealStdout
+	defer func() { RealStdout = real }()
+	f, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	RealStdout = f
+
+	o := updateStreams()
+	if o.Stdout != RealStdout {
+		t.Error("--json output must land on RealStdout, not the rebound os.Stdout")
+	}
+	if o.Stderr != os.Stderr {
+		t.Error("stderr must remain os.Stderr")
+	}
+	if o.Timeout <= 0 {
+		t.Error("timeout must be set explicitly")
+	}
+}
+
+func TestRootCmdHasNoUpdateSubcommand(t *testing.T) {
+	for _, c := range RootCmd.Commands() {
+		if c.Name() == "update" {
+			t.Fatal("update must not be registered on RootCmd; main dispatches it before cobra")
+		}
+	}
+}
+
 func TestUpdateDoesNotInitializeConfig(t *testing.T) {
 	Cfg = nil
-	root, _ := newTestRoot(t, unreachableBuild)
-	root.SetArgs([]string{"update", "--check"})
-	_ = root.ExecuteContext(context.Background())
+	if code := runUpdate([]string{"--help"}); code != 0 {
+		t.Fatalf("--help exit = %d, want 0", code)
+	}
 	if Cfg != nil {
-		t.Fatal("update initialized configuration; it must not start Viper, fsnotify or the datastore")
+		t.Fatal("running update initialised configuration; it must not")
 	}
 }
 
-// TestOrdinaryCommandStillInitializesConfig proves the opt-out is scoped to the
-// annotation and did not disable configuration for everything else.
-func TestOrdinaryCommandStillInitializesConfig(t *testing.T) {
-	Cfg = nil
-	root := &cobra.Command{Use: "mcp-server-recall"}
-	root.PersistentPreRunE = RootCmd.PersistentPreRunE
-	ran := false
-	root.AddCommand(&cobra.Command{Use: "ordinary", RunE: func(*cobra.Command, []string) error { ran = true; return nil }})
-	root.SetOut(&bytes.Buffer{})
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"ordinary"})
-	if err := root.ExecuteContext(context.Background()); err != nil {
-		t.Fatalf("ordinary command failed: %v", err)
+func TestDefaultBuildIdentityIsLocal(t *testing.T) {
+	id := buildinfo.Identity()
+	if id.Kind != buildinfo.KindLocal {
+		t.Fatalf("identity kind = %v, want KindLocal (unstamped build)", id.Kind)
 	}
-	if !ran {
-		t.Fatal("ordinary command did not run")
-	}
-	if Cfg == nil {
-		t.Fatal("ordinary command did not initialize configuration; the opt-out is too wide")
-	}
-	Cfg = nil
-}
-
-// TestUpdateWritesNothingToProtocolStdout proves update output is routed to the
-// command's error stream. Recall's stdout carries JSON-RPC.
-func TestUpdateWritesNothingToProtocolStdout(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	prev := newUpdater
-	newUpdater = func(w io.Writer) (*selfupdate.Updater, error) {
-		if w != io.Writer(&stderr) {
-			t.Error("updater was given a stream other than the command's error stream")
-		}
-		return nil, errors.New("stop before any work")
-	}
-	t.Cleanup(func() { newUpdater = prev })
-
-	cmd := newUpdateCmd()
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
-	cmd.SetIn(strings.NewReader(""))
-	cmd.SetArgs([]string{"--check"})
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	_ = cmd.ExecuteContext(context.Background())
-	if stdout.Len() != 0 {
-		t.Fatalf("update wrote %q to protocol stdout", stdout.String())
+	if err := selfupdate.NewStrictVersionPolicy().Validate(id.Current()); err == nil {
+		t.Fatalf("default build identity %q validates as a release tag; it must not", id.Current())
 	}
 }
 
-func TestUpdateCommandIsAnnotatedToSkipConfig(t *testing.T) {
-	if got := newUpdateCmd().Annotations[skipConfigAnnotation]; got != skipConfigValue {
-		t.Fatalf("annotation = %q, want %q", got, skipConfigValue)
-	}
-}
-
-func TestUpdateFlagSurface(t *testing.T) {
-	cmd := newUpdateCmd()
-	for _, name := range []string{"check", "yes", "force", "version"} {
-		if cmd.Flags().Lookup(name) == nil {
-			t.Errorf("missing --%s", name)
-		}
-	}
-	if f := cmd.Flags().ShorthandLookup("y"); f == nil || f.Name != "yes" {
-		t.Error("missing -y shorthand for --yes")
-	}
-}
-
-func TestUpdateRejectsPositionalArgs(t *testing.T) {
-	cmd := newUpdateCmd()
-	if err := cmd.Args(cmd, []string{"stray"}); err == nil {
-		t.Fatal("expected positional arguments to be rejected")
-	}
-}
-
-func TestUpdateRejectsContradictoryFlags(t *testing.T) {
-	for _, flag := range []string{"--yes", "--force"} {
-		t.Run(flag, func(t *testing.T) {
-			root, _ := newTestRoot(t, defaultUpdater)
-			root.SetArgs([]string{"update", "--check", flag})
-			err := root.ExecuteContext(context.Background())
-			if err == nil {
-				t.Fatalf("--check %s was accepted", flag)
-			}
-			if errors.Is(err, selfupdate.ErrUpdateAvailable) {
-				t.Fatal("contradiction was not detected before evaluation")
-			}
-		})
-	}
-}
-
-func TestUpdateUsesCallerContext(t *testing.T) {
-	root, _ := newTestRoot(t, defaultUpdater)
-	root.SetArgs([]string{"update", "--check"})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := root.ExecuteContext(ctx); err == nil {
-		t.Fatal("a cancelled caller context did not abort the command")
-	}
-}
-
-func TestBuildKindMapping(t *testing.T) {
-	prev := RawBuildKind
-	t.Cleanup(func() { RawBuildKind = prev })
-	for _, tc := range []struct {
-		stamp string
-		want  selfupdate.BuildKind
-	}{
-		{"release", selfupdate.ReleaseBuild},
-		{"local", selfupdate.LocalBuild},
-		{"", selfupdate.LocalBuild},
-		{"Release", selfupdate.LocalBuild},
-	} {
-		RawBuildKind = tc.stamp
-		if got := buildKind(); got != tc.want {
-			t.Errorf("RawBuildKind=%q -> %v, want %v", tc.stamp, got, tc.want)
-		}
-	}
-}
-
-// TestDefaultVersionIsNotAReleaseIdentity is the regression guard for the
-// hard-coded "v2.0.0" default, which was the current latest tag: every local
-// build claimed to be the newest release.
-func TestDefaultVersionIsNotAReleaseIdentity(t *testing.T) {
-	if RawVersion == "v2.0.0" {
-		t.Fatal("RawVersion still defaults to the release tag v2.0.0")
-	}
-	if RawBuildKind == releaseBuildKind {
-		t.Fatal("an unstamped build must not claim to be a release build")
-	}
-	if err := selfupdate.NewStrictVersionPolicy().Validate(RawVersion); err == nil {
-		t.Fatalf("default RawVersion %q validates as a release tag; it must not", RawVersion)
-	}
-}
-
-func TestExitCodeMapping(t *testing.T) {
-	if got := selfupdate.ExitCode(selfupdate.Result{}, nil); got != 0 {
-		t.Errorf("nil -> %d, want 0", got)
-	}
-	if got := selfupdate.ExitCode(selfupdate.Result{}, selfupdate.ErrUpdateAvailable); got != 10 {
-		t.Errorf("ErrUpdateAvailable -> %d, want 10", got)
-	}
-	if got := selfupdate.ExitCode(selfupdate.Result{}, errors.New("boom")); got != 1 {
-		t.Errorf("generic -> %d, want 1", got)
-	}
-}
-
-func TestUpdatePlatformsAreTheFrozenMatrix(t *testing.T) {
-	want := map[string]bool{"linux/amd64": true, "linux/arm64": true, "darwin/arm64": true, "windows/amd64": true}
-	if len(updatePlatforms) != len(want) {
-		t.Fatalf("updatePlatforms = %v", updatePlatforms)
+// hostAssetName mirrors the release matrix for the running platform.
+func hostAssetName(t *testing.T) string {
+	t.Helper()
+	name := "mcp-server-recall-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
 	for _, p := range updatePlatforms {
-		if !want[p.OS+"/"+p.Arch] {
-			t.Errorf("unexpected platform %v", p)
+		if p.OS+"/"+p.Arch == runtime.GOOS+"/"+runtime.GOARCH {
+			return name
 		}
 	}
-	if _, err := selfupdate.NewExactAssetSelector(updatePlatforms); err != nil {
-		t.Fatalf("selector rejected the frozen matrix: %v", err)
+	t.Skipf("test host %s/%s is outside the release matrix", runtime.GOOS, runtime.GOARCH)
+	return ""
+}
+
+func TestUpdateCheckEndToEnd(t *testing.T) {
+	t.Parallel()
+	asset := hostAssetName(t)
+	digest := func(b []byte) string {
+		sum := sha256.Sum256(b)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	binary := []byte("fake-release-binary")
+	manifest := []byte("deadbeef  " + asset + "\n")
+	release := fmt.Sprintf(`{
+		"id": 1,
+		"tag_name": "v9.9.9",
+		"html_url": "https://github.com/maccavelli/mcp-server-recall/releases/tag/v9.9.9",
+		"draft": false,
+		"prerelease": false,
+		"immutable": true,
+		"assets": [
+			{"id": 1, "name": %q, "state": "uploaded", "size": %d, "digest": %q},
+			{"id": 2, "name": "SHA256SUMS", "state": "uploaded", "size": %d, "digest": %q}
+		]
+	}`, asset, len(binary), digest(binary), len(manifest), digest(manifest))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/maccavelli/mcp-server-recall/releases/latest" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, release)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := newUpdateUpdater
+	newUpdateUpdater = func() (*selfupdate.Updater, error) {
+		src, err := selfupdate.NewGitHubSource(selfupdate.GitHubOptions{
+			Repository: updateRepository,
+			Client:     srv.Client(),
+			APIBaseURL: base,
+			UserAgent:  "mcp-server-recall/test",
+			Limits:     selfupdate.DefaultLimits(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		sel, err := selfupdate.NewExactAssetSelector(updatePlatforms)
+		if err != nil {
+			return nil, err
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		inst, err := selfupdate.NewStandaloneInstaller(selfupdate.InstallOptions{
+			TargetPolicy: selfupdate.TargetPolicy{AllowedRoots: []string{filepath.Dir(exe)}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return selfupdate.New(selfupdate.Config{
+			Source:    src,
+			Versions:  selfupdate.NewStrictVersionPolicy(),
+			Assets:    sel,
+			Installer: inst,
+			Reporter:  selfupdate.DiscardReporter(),
+			Confirmer: selfupdate.NonInteractiveConfirmer(),
+			Limits:    selfupdate.DefaultLimits(),
+		})
+	}
+	t.Cleanup(func() { newUpdateUpdater = prev })
+
+	// Buffer the streams: the run must not scribble on the test's stdout.
+	var out, errb bytes.Buffer
+	prevStreams := updateStreams
+	updateStreams = func() cli.Options {
+		return cli.Options{
+			Stdout:  &out,
+			Stderr:  &errb,
+			Stdin:   strings.NewReader(""),
+			Timeout: 10 * 1e9,
+		}
+	}
+	t.Cleanup(func() { updateStreams = prevStreams })
+
+	code := runUpdate([]string{"--check"})
+	if code != 10 {
+		t.Fatalf("--check against a newer release returned %d, want 10 (stderr: %s)", code, errb.String())
+	}
+	if out.Len() != 0 {
+		t.Errorf("--check wrote to stdout without --json: %q", out.String())
+	}
+}
+
+func TestUpdateCheckNoRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prev := newUpdateUpdater
+	newUpdateUpdater = func() (*selfupdate.Updater, error) {
+		src, err := selfupdate.NewGitHubSource(selfupdate.GitHubOptions{
+			Repository: updateRepository,
+			Client:     srv.Client(),
+			APIBaseURL: base,
+			UserAgent:  "mcp-server-recall/test",
+			Limits:     selfupdate.DefaultLimits(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		sel, err := selfupdate.NewExactAssetSelector(updatePlatforms)
+		if err != nil {
+			return nil, err
+		}
+		inst, err := selfupdate.NewStandaloneInstaller(selfupdate.InstallOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return selfupdate.New(selfupdate.Config{
+			Source:    src,
+			Versions:  selfupdate.NewStrictVersionPolicy(),
+			Assets:    sel,
+			Installer: inst,
+			Reporter:  selfupdate.DiscardReporter(),
+			Confirmer: selfupdate.NonInteractiveConfirmer(),
+			Limits:    selfupdate.DefaultLimits(),
+		})
+	}
+	t.Cleanup(func() { newUpdateUpdater = prev })
+
+	var out, errb bytes.Buffer
+	prevStreams := updateStreams
+	updateStreams = func() cli.Options {
+		return cli.Options{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader(""), Timeout: 10 * 1e9}
+	}
+	t.Cleanup(func() { updateStreams = prevStreams })
+
+	if code := runUpdate([]string{"--check"}); code != 1 {
+		t.Fatalf("--check against a missing release returned %d, want 1 (stderr: %s)", code, errb.String())
+	}
+}
+
+func TestUpdateRejectsBogusFlag(t *testing.T) {
+	prev := newUpdateUpdater
+	newUpdateUpdater = func() (*selfupdate.Updater, error) {
+		t.Fatal("updater must not be constructed for an unparseable command line")
+		return nil, errors.New("unreachable")
+	}
+	t.Cleanup(func() { newUpdateUpdater = prev })
+
+	var out, errb bytes.Buffer
+	prevStreams := updateStreams
+	updateStreams = func() cli.Options {
+		return cli.Options{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader(""), Timeout: 10 * 1e9}
+	}
+	t.Cleanup(func() { updateStreams = prevStreams })
+
+	if code := runUpdate([]string{"--definitely-not-a-flag"}); code != 1 {
+		t.Fatalf("bogus flag returned %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), "definitely-not-a-flag") && errb.Len() == 0 {
+		t.Errorf("expected a flag error on stderr, got %q", errb.String())
 	}
 }

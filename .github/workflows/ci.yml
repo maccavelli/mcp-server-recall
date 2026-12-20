@@ -108,7 +108,7 @@ jobs:
           fi
           sh scripts/install_test.sh
 
-      # Holds 0008-MADR: the tag build below must stamp RawBuildKind=release.
+      # Holds 0008-MADR: the tag build below must stamp the release build kind.
       # Runs on every push so a lost flag fails before a tag, not at it.
       - name: Release build flags
         run: |
@@ -335,9 +335,10 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Publish through mcplib's reusable workflow: it validates the staged file set
-  # against the canonical contract, assembles a draft, attests it, publishes it
-  # once, and waits for immutability. It never uses --clobber.
+  # Publish through go-selfupdate-lib's reusable workflow: it validates the
+  # staged file set against the canonical contract, assembles a draft,
+  # attests it, publishes it once, and waits for immutability. It never uses
+  # --clobber.
   # ---------------------------------------------------------------------------
   publish:
     name: Publish self-update release
@@ -347,10 +348,9 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: maccavelli/mcplib/.github/workflows/publish-selfupdate-release.yml@8d4d89ff34ff79c1ed65f223cc3d83b3ec0550aa # mcplib v1.4.1
+    uses: maccavelli/go-selfupdate-lib/.github/workflows/publish-selfupdate-release.yml@3bc0f45a663c5b2b0a476de0c707054725a09640 # v1.27.0
     with:
       artifact-name: recall-release-${{ github.ref_name }}
       products-json: '["mcp-server-recall"]'
       platforms-json: '[{"os":"linux","arch":"amd64"},{"os":"linux","arch":"arm64"},{"os":"darwin","arch":"arm64"},{"os":"windows","arch":"amd64"}]'
       extra-assets-json: '["install.sh","install.ps1"]'
-      bridge-release: false

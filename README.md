@@ -18,11 +18,14 @@ mcp-server-recall update --version v2.1.0   # install that exact release
 ```
 
 `--check` reports only (exit `0` up to date, `10` actionable, `1` error) and
-contradicts `--yes`/`--force`. `--yes`/`-y` approves without prompting; a
+contradicts `--yes`/`--force`/`--dry-run`. `--yes`/`-y` approves without prompting; a
 non-interactive apply without it fails rather than hanging. `--force` replaces a
 locally built binary or reinstalls the selected version, and never bypasses
 version, asset, size, integrity or target checks. `--version vX.Y.Z` installs an
-exact release, and a lower tag is reported as an explicit rollback.
+exact release, and a lower tag is reported as an explicit rollback. `--dry-run`
+downloads and verifies a release without installing it; `--json` writes one
+machine-readable result object to stdout (everything else stays on stderr);
+`--channel NAME` selects a prerelease channel (none are published today).
 
 `update` initializes nothing else: no Viper, no fsnotify watcher, no datastore,
 no service, no MCP server. Its output goes to stderr, so the JSON-RPC stdout
@@ -33,7 +36,7 @@ A binary you built yourself is a local build and `update` refuses to replace it
 without `--force`. If you installed through a package manager, update through
 that manager instead. Releases are immutable `vMAJOR.MINOR.PATCH` tags
 publishing the exact `mcp-server-recall-<goos>-<goarch>[.exe]` assets and one
-`SHA256SUMS`; a rebuilt fix gets a new patch tag (mcplib MADR 0005).
+`SHA256SUMS`; a rebuilt fix gets a new patch tag (go-selfupdate-lib).
 
 Releases v2.1.0 and v2.1.1 were built without the release stamp, so those
 binaries behave as local builds: `update --check` always reports "update

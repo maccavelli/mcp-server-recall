@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/maccavelli/mcplib/selfupdate"
-
 	"github.com/maccavelli/mcp-server-recall/internal/config"
 )
 
@@ -29,6 +27,12 @@ func main() {
 		crashDir = cacheDir
 	}
 	_ = os.MkdirAll(crashDir, 0o700)
+	// `update` is owned by the canonical go-selfupdate-lib command: it never
+	// boots Viper, the watcher, the datastore or the MCP server.
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		os.Exit(runUpdate(os.Args[2:]))
+	}
+
 	crashPath := filepath.Join(crashDir, "crash.log")
 
 	f, err := os.OpenFile(crashPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -42,16 +46,8 @@ func main() {
 			f2.Close()
 		}
 	}()
-	err = Execute()
-	if err == nil {
-		return
-	}
-	// The library never exits the process. selfupdate.ExitCode returns 10 when
-	// `update --check` found an actionable target and 1 for every other
-	// failure, so an available update is scriptable rather than an error.
-	code := selfupdate.ExitCode(selfupdate.Result{}, err)
-	if code != 10 {
+	if err := Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Fatal execution error: %v\n", err)
+		os.Exit(1)
 	}
-	os.Exit(code)
 }
