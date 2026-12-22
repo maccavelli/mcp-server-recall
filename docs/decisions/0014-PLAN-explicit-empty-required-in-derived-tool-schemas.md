@@ -192,10 +192,12 @@ code, with both production hunks reverted in the worktree.
   `go test ./internal/server` also passed in full.
 
 The test file avoids referencing the wrapper by name so the red state
-compiles and fails on behaviour, not on a missing symbol. Synthetic
+compiles and fails on behaviour, not on a missing symbol. ~~Synthetic
 zero-property coverage described in the earlier draft is provided indirectly
 by the telemetry-only pair (`get_metrics`, `reload_cache`) in
-`optional_roots`.
+`optional_roots`.~~ Superseded by the 2026-12-22 deviation below: that claim
+was wrong, because `get_metrics` and `reload_cache` each have a `session_id`
+property.
 
 Gates:
 
@@ -208,3 +210,53 @@ Gates:
 
 Not run: live rollout, install, registry re-sync, and `call_proxy` smoke test.
 That remains a separate owner decision. Commits were not created.
+
+Deviation (2026-12-22, owner ruling "Plant the nine, then push"): Phase 2
+step 4 required each new assertion to be seen failing under a deliberate fault.
+Passes 1 and 2 showed red only for S1, S3, S4, S8, S12 and S15 (by reverting
+the two fixes). Nine rows (S2, S5, S6, S7, S9, S10, S11, S13, S14) were never
+seen to fail, and the S1 synthetic zero-property case was dropped without a
+deviation entry, with an incorrect claim of indirect coverage (see the struck
+text above). Resolution: Pass 3 plants one fault per row in scratch copies and
+adds the zero-property test. No assertion was loosened or removed.
+
+Pass 3 (2026-12-22): each fault was applied to a `git archive HEAD` copy under
+the scratch evidence directory, never to the worktree. Command shape:
+`go test ./internal/server -run <row> -count=1`. First failure line per row:
+
+| Row | Fault | First failure |
+| --- | --- | --- |
+| S2 `preserve_constraints` | wrapper overwrites every root `required` with `[]` | `save_to_recall required = [], want [server_id project_id outcome state_data]` |
+| S5 `reload` | each derivation adds an `x_call` counter property | `tool remember schema changed across reload with unchanged config` |
+| S6 `diagnostic` | `get_internal_logs` registered through `add` (wrapper) | `get_internal_logs must not have a root required key, got []` |
+| S7 `single` | single-mode guard inverted (`!hasKey \|\| hasValue`) | `unexpected error result: Error: key and value are required for single-record remember` |
+| S9 `batch_explicit_times` | `SaveBatch` ignores supplied `created_at` for new keys | `created_at = <now>, want 2019-01-02 03:04:05 +0000 UTC` |
+| S9 `batch_update` | `SaveBatch` takes `created_at` from the entry on update | `created_at changed on update: was 2020-02-03 04:05:06 +0000 UTC, now 2010-01-01 00:00:00 +0000 UTC` |
+| S10 `empty_entries_with_single` | `hasEntries` true for an empty non-nil slice | `unexpected error: cannot provide both single and batch fields` |
+| S11 `missing_single_fields` | missing-fields error text changed | `key_only`: `unexpected error text: Error: missing fields` |
+| S13 `invalid_structure` | `entries` schema type nullable and handler treats all-absent input as a no-op success | `null_entries`: `expected structural rejection, got null` |
+| S14 `invalid_batch_values` | blank item-key check removed from the handler | `blank_key: expected error, got ... "stored":1 ...` |
+
+Findings. Faults masked by a second layer, so the test stayed green: making
+`entries` nullable in the schema alone, and dropping `key` from the nested
+required set with the blank-key check removed. In both cases the handler or
+store still rejects the input, so the S13 assertion (reject) holds through
+either layer; S13 was seen to fail only once both layers were faulted. The S2
+PLAN table text says `get` is compared against an unwrapped derivation; the
+test pins the enum and the nine required arrays directly instead. That
+difference predates this pass and is not changed here.
+
+S1 zero-property case: added `TestDerivedSchemaZeroProperty` in
+`internal/server/registration_schema_test.go`. It registers an empty input
+struct through the real `add` and asserts `required: []`. With the root fix
+reverted in a scratch copy it failed (`zero-property schema lacks top-level
+required`); in the tree it passes.
+
+Gates for Pass 3: focused tests and the repository gates are listed below.
+
+Host suites (2026-12-22, on the final tree including `TestDerivedSchemaZeroProperty`; command `go test ./...`,
+matching the Makefile's `test` target, which uses no `-race`):
+
+- `<windows-host>` (windows/amd64, native, via `run-on-host --need windows --no-wsl`): exit 0; 9 packages ok, 0 FAIL,
+  1 with no test files (`internal/lifecycle`).
+- `<macos-host>` (darwin/arm64, via `run-heavy`): exit 0; 9 packages ok, 0 FAIL.

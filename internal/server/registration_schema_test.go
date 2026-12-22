@@ -383,6 +383,65 @@ func TestDerivedSchemaFallback(t *testing.T) {
 	}
 }
 
+// zeroPropertyInput has no fields, so reflection yields an object schema with
+// neither properties nor required. The real add() path must still publish an
+// explicit empty required array for it (state S1, synthetic zero-property case).
+type zeroPropertyInput struct{}
+
+func TestDerivedSchemaZeroProperty(t *testing.T) {
+	cfg := config.New("t")
+	srv := mcp.NewServer(&mcp.Implementation{Name: "probe", Version: "0"}, nil)
+	rs := &MCPRecallServer{mcpServer: srv, cfg: cfg, logs: mcplib.NewLogBuffer()}
+	noop := func(ctx context.Context, req *mcp.CallToolRequest, in zeroPropertyInput) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil, nil
+	}
+	add(rs, srv, nil, "zero_props", "zero-property probe", noop)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cc, err := mcp.NewClient(&mcp.Implementation{Name: "probe", Version: "0"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cc.Close() }()
+
+	var found map[string]any
+	for tool, err := range cc.Tools(ctx, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.Name != "zero_props" {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &found); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found == nil {
+		t.Fatal("zero_props tool missing from tools/list")
+	}
+	if props, has := found["properties"].(map[string]any); has && len(props) != 0 {
+		t.Fatalf("fixture must have zero properties, got %v", props)
+	}
+	req, present := requiredRoot(found)
+	if !present {
+		t.Fatalf("zero-property schema lacks top-level required: %v", found)
+	}
+	if req == nil || len(req) != 0 {
+		t.Errorf("zero-property required = %v, want []", found["required"])
+	}
+}
+
 func (f *schemaFixture) callTool(name string, args any) (*mcp.CallToolResult, error) {
 	return f.client.CallTool(f.ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 }
