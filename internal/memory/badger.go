@@ -2457,8 +2457,8 @@ type BatchEntry struct {
 	SourcePath string    `json:"source_path,omitempty,omitzero"`
 	SourceHash string    `json:"source_hash,omitempty,omitzero"`
 	SymbolName string    `json:"symbolname,omitempty,omitzero"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	CreatedAt  time.Time `json:"created_at,omitzero"`
+	UpdatedAt  time.Time `json:"updated_at,omitzero"`
 }
 
 // BatchError reports a per-key failure during batch operations.

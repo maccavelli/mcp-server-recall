@@ -15,6 +15,26 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// deriveSchema wraps schema.Derive so every object schema published by an
+// add() site declares an explicit top-level required array, even when
+// reflection produced none. An absent key makes consumers guess; an empty
+// array states the unconditional requirement explicitly. A present required
+// key is preserved verbatim. Non-object or unreadable results pass through
+// unchanged.
+func deriveSchema[In any](namespaces ...string) func(*mcp.Tool) {
+	derive := mcpschema.Derive[In](namespaces...)
+	return func(t *mcp.Tool) {
+		derive(t)
+		schema, ok := t.InputSchema.(map[string]any)
+		if !ok || schema == nil {
+			return
+		}
+		if _, exists := schema["required"]; !exists {
+			schema["required"] = []any{}
+		}
+	}
+}
+
 func add[In any](
 	rs *MCPRecallServer,
 	srv *mcp.Server,
@@ -44,7 +64,7 @@ func add[In any](
 		}
 		return handler(ctx, req, in)
 	}
-	mcplib.HardenedAddTool(srv, &mcp.Tool{Name: name, Description: desc}, wrapped, mcplib.WithSchemaDerival(mcpschema.Derive[In](namespaces...)))
+	mcplib.HardenedAddTool(srv, &mcp.Tool{Name: name, Description: desc}, wrapped, mcplib.WithSchemaDerival(deriveSchema[In](namespaces...)))
 }
 
 func (rs *MCPRecallServer) registerAll(srv *mcp.Server, safeMap map[string]bool) {

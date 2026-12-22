@@ -1,0 +1,210 @@
+---
+status: "implemented"
+date: 2026-12-22
+associated-madr: "0014-MADR-explicit-empty-required-in-derived-tool-schemas.md"
+---
+
+# 0014-PLAN: Make derived tool requirements explicit and batch timestamps optional
+
+Associated MADR:
+[0014-MADR-explicit-empty-required-in-derived-tool-schemas.md](0014-MADR-explicit-empty-required-in-derived-tool-schemas.md).
+
+## Goal
+
+Make Recall's published unconditional requirements agree with the handlers and
+storage. Both documented `remember` modes must work without synthetic fields.
+At fixed ordered namespace inputs, reloading the same tools must publish the
+same schemas.
+
+## Grounding Reference
+
+| Boundary | Evidence to recheck |
+|---|---|
+| Root schema | [`registration.go:18–47`](../../internal/server/registration.go#L18) registers via `add`. mcplib v1.4.1 `schema/schema.go:27–70` returns a fresh reflected map or an open-object fallback. Invopop v0.14.0 omits an empty `Required` slice. |
+| Registration and reload | [`registration.go:50–123`](../../internal/server/registration.go#L50) enumerates the 15 derived tools, plus the mcplib diagnostic. [`config.go:218–235`](../../internal/config/config.go#L218) supplies the ordered namespace list. |
+| Batch item | [`handlers_structs.go:138–148`](../../internal/server/handlers_structs.go#L138) uses `memory.BatchEntry`; [`badger.go:2449–2462`](../../internal/memory/badger.go#L2449) tags both timestamps as required by reflection; [`SaveBatch`](../../internal/memory/badger.go#L2527) treats zero timestamps as absent. |
+| Documented and actual handler contract | [`mcp-tools.md`](../guides/mcp-tools.md#remember) has a timestamp-free batch. [`server.go:311–352`](../../internal/server/server.go#L311) selects the mode after input validation. The SDK v1.6.1 validates before decoding and invoking the handler; [`server_test.go:248–270`](../../internal/server/server_test.go#L248) bypasses the SDK. |
+| Proxy | `mcp-server-magictools` `4893ba3`: `internal/client/sync_save_helpers.go:73–147` skips promotion on key presence; `internal/handler/proxy_service.go:57–122,214–235` checks root presence then validates the compiled schema. `align_tools_helpers.go:195–217,257–264` renders the resolved schema in full mode. |
+| Baseline and isolation evidence | The MADR's scratch matrix at Recall `418ac47` distinguishes absent root, root-only, and combined changes. Root-only still rejects the documented batch in both SDK and pinned proxy compiler. A separate scratch test ran magictools repair and sanitization on the root shape. Neither probe exercised live proxy dispatch. |
+
+## Prerequisites
+
+1. The MADR is accepted and the owner explicitly approves this PLAN for
+   execution. Review any drift from the grounding references before writing Go
+   files. The already-drafted pair and `docs/README.md` index are in scope;
+   preserve unrelated work.
+2. Source scope: `internal/server/registration.go`, the two `BatchEntry` tags in
+   `internal/memory/badger.go`, and a new
+   `internal/server/registration_schema_test.go`. The handler, `Record`, JSONL,
+   diagnostics, proxy, dependencies, namespace collection and deployment are
+   out of scope. The guide's existing examples are the target, not something
+   to rewrite to pass a test.
+
+## Phase 1 — Re-ground and establish independent failing checks
+
+1. Re-read each Grounding Reference at HEAD, including pinned dependency
+   versions and the relevant magictools source. Record any drift; if a relied-on
+   fact or the planned behavior changes, amend the pair and re-approve before
+   continuing.
+2. Prepare the S1 and S8 wire assertions from Phase 2. In a scratch copy or
+   Go overlay, run the assertions against HEAD without loosening their expected
+   final result. S1 must fail because `remember` has no root `required`.
+   S8 must fail for missing `created_at` and `updated_at`, not a fixture error.
+   Capture the original `get`, `remember`, and diagnostic schemas and their
+   constraints.
+3. Run the same checks with each edit independently removed in scratch: with
+   timestamp tags only, S1 still fails; with the root fix only, S8 still fails.
+   With both edits, both pass. Record exact outputs and the tested revisions.
+   If separately exercising the magictools compiler, use its pinned version
+   and the wire schema; label it a compiler check, not full proxy validation.
+
+Exit criterion: no cited assumptions contradicted; both failures isolated and
+observed before changing the production tree. Do not count the review's scratch
+probes as durable regression tests.
+
+## Phase 2 — Implement the two schema changes and the regression tests
+
+1. Add `deriveSchema[In]` in `registration.go`. Run `mcpschema.Derive[In]`
+   with the original `namespaces...`. On a non-nil `map[string]any`, insert
+   `[]any{}` only when `required` is absent. Leave present keys, nested data,
+   fallback openness, and unexpected non-map or nil-map results unchanged.
+   Use the wrapper at the sole `WithSchemaDerival` in `add`; do not route
+   `get_internal_logs` through it.
+2. In the `BatchEntry` declaration only, make the tags
+   `json:"created_at,omitzero"` and `json:"updated_at,omitzero"`. Leave the
+   two `time.Time` types and all associated storage and JSONL code unchanged.
+3. Add the following cases in `internal/server/registration_schema_test.go`.
+   Construct an SDK server and a bare `MCPRecallServer`, then use the real
+   `registerTools` and `mcp.NewInMemoryTransports`. `NewMCPRecallServer` and
+   `createTestServer` start telemetry and are not the fixture. Use a bounded
+   context, clean up both sessions, and run sequentially if using `t.Setenv`
+   or `t.Chdir`. Isolate configuration from the host, including the working
+   directory, the platform's user-config location and relevant Recall env vars.
+   Assert a non-empty controlled namespace enum; do not rely on operator config.
+   Use temporary Badger for call cases, with a positive `MaxBatchSize`. Do not
+   start listeners, use an installed proxy, or write to a live store.
+
+   | MADR row and test | Concrete assertion |
+   |---|---|
+   | S1 `TestRegisteredToolSchemas/optional_roots` | Collect `tools/list` through the SDK client, following pagination. Check the 16-name primary inventory against the MADR. For the six all-optional derived tools, a decoded raw root key exists and its JSON value is `[]`, not `null`. Also exercise a synthetic zero-property object. |
+   | S2 `TestRegisteredToolSchemas/preserve_constraints` | Pin all nine non-empty root arrays from the inventory. Verify `get` against unwrapped derivation with the same fixed namespace list, including exact `namespace` enum and the rest of the schema. |
+   | S3 `TestRegisteredToolSchemas/batch_item` | Resolve the `entries.items` reference in the emitted schema. Require exactly `key` and `value`; verify `created_at` and `updated_at` remain strings with `format: date-time` and the batch item remains closed to unknown properties. |
+   | S4 `TestDerivedSchemaFallback` | A deliberately panicking `JSONSchema() *jsonschema.Schema` hook (invopop) exercises the mcplib recovery path; expect an open object with explicit `required: []`. |
+   | S5 `TestRegisteredToolSchemas/reload` | After `ReloadTools` on the fixture, list again through the same client. Compare marshaled input schemas by tool name for the same ordered namespace inputs, not list position. |
+   | S6 `TestRegisteredToolSchemas/diagnostic` | `get_internal_logs` appears; it still has no `required`; verify its `session_id` and `max_lines` default. |
+   | S7 `TestRememberMCP/single` | Through `tools/call`, send only `key` and `value`, assert structured `action: created`, read back the key and verify value/domain. |
+   | S8 `TestRememberMCP/batch_omitted_times`, `batch_partial_times` | Send only `entries`. Check stored count and read back `memories` records. With both timestamps missing, neither stored time is zero. With either timestamp supplied alone, preserve it and default the other. |
+   | S9 `TestRememberMCP/batch_explicit_times`, `batch_update` | Send both explicit timestamps for a fresh key, then update the same key with different times. Assert the stored creation time is original and the new update time is honored. |
+   | S10 `TestRememberMCP/empty_entries_with_single` | Send `entries: []` with valid single fields; verify single success and its stored record. |
+   | S11 `TestRememberMCP/missing_single_fields` | Test `{}`, only `key`, only `value`, and `entries: []` alone; assert the handler's missing-fields error. |
+   | S12 `TestRememberMCP/mixed_modes` | A valid non-empty batch with either top-level `key` or `value` produces the mixed-mode tool error and no write. |
+   | S13 `TestRememberMCP/invalid_structure` | Through direct Recall MCP, test a wrong field type, `entries: null`, unknown properties, and missing nested `key` or `value`. Assert rejection at the anticipated property; do not confuse proxy stripping with direct SDK behavior. |
+   | S14 `TestRememberMCP/invalid_batch_values` | Assert typed rejection of an invalid timestamp string and handler errors for blank item keys/values. For failed writes, use a fresh key and check it is absent. |
+   | S15 `TestBatchEntryTimestampJSON` | Marshal the `BatchEntry` directly and distinguish omitted timestamp keys for zero values from the same keys with the expected non-zero JSON timestamps. |
+
+4. Run the focused tests below. In scratch, fault the relevant fixture or
+   code for each new assertion, grouping failures when one fault exercises
+   several invariants. For example, emit a nil slice, clobber `get.required`,
+   reinstate the timestamp tags, drop a nested key constraint, or change the
+   fixed input before the reload comparison. Record the expected failure and
+   its actual output. Keep those faults out of the worktree.
+
+```bash
+go test ./internal/server -run 'TestRegisteredToolSchemas|TestDerivedSchemaFallback|TestRememberMCP|TestBatchEntryTimestampJSON' -count=1 -v
+go test ./internal/memory -run 'TestSaveBatch|TestExportImportRoundTrip|TestMemoryStore_(ExportJSONL|ImportJSONL)' -count=1 -v
+```
+
+Exit criterion: the focused tests pass, the deliberate faults are detected,
+and all decided state rows have observed results with no blockers.
+
+## Phase 3 — Verification gates
+
+1. Run `python3 scripts/go_precheck.py` on the three changed Go files. Run
+   `make check-records`, `make markdownlint`, and `go vet ./...`.
+2. Follow the `available-dev-hosts` skill for `go test ./...`. Record the host
+   role/OS, the exact command, and actual outcomes. Do not confuse a partial
+   run with full-suite verification.
+3. Review the diff against the scope and confirm that the only wire changes
+   are missing root declarations and the two removed item requirements.
+   Record numbered passes and any deviations. Do not stage, commit, or
+   deploy without the applicable approvals.
+
+Exit criterion: all gates pass and no unapproved changes remain. The live
+rollout is a separate verification boundary, not a source completion gate.
+
+## Rollout
+
+With separate approval, replace the test instance's Recall binary and restart
+its process or reconnect the stdio client to the new binary before syncing.
+A targeted `sync_servers` can reuse an existing connection
+(`mcp-server-magictools` `4893ba3`, `internal/client/sync_manager.go:202–259`),
+so syncing alone is not proof that it is using the new binary. Sync only the
+configured Recall server (`names: "recall"` if named `recall`); require sync
+success. For its `remember` URN, run `align_tools` with `full_schema: true`
+and verify both root `required: []` and item `required: ["key", "value"]`.
+An omitted compact summary is not proof. With proxy validation still enabled,
+call single and batch modes against a disposable database using new keys and
+without supplying the unwanted fields. Check stored results and the mixed-mode
+handler error. No live run was authorized by this plan review.
+
+## Rollback
+
+Revert the derivation wrapper, the two `BatchEntry` tags, and their new tests.
+No data or config migration. If deployed, reinstall the prior binary, restart,
+and re-sync; expect the prior schema defects to return. Rollback does not
+undo writes made during a smoke test, so do not run it against a live store.
+
+## Completion Criteria
+
+* Both independent failures were reproduced; the production patch passes the
+  wire regression checks, storage regressions, and code and documentation gates.
+* Every decided MADR state maps to evidence. Any deviation is documented and
+  approved. Report the live smoke as separately verified or explicitly not run.
+
+## Execution record
+
+Executed 2026-12-22; host selection and machine transit paths are not recorded here.
+
+Pass 1 (review, pre-approval, scratch overlays only): probed HEAD and two
+fault-injected copies through an in-memory MCP client and Badger in a temp
+dir. Found two independent defects: the missing root `required`, and nested
+`BatchEntry.created_at`/`updated_at` required by reflection although
+`SaveBatch` supplies them when zero. Recorded in the MADR's reproduction
+table. No worktree source file was changed in that pass.
+
+Pass 2 (red-first implementation, 2026-12-22): wrote
+`internal/server/registration_schema_test.go` before touching production
+code, with both production hunks reverted in the worktree.
+
+- Red 1 — both fixes reverted: `TestRegisteredToolSchemas/optional_roots`,
+  `batch_item`, `TestDerivedSchemaFallback`, `TestRememberMCP/batch_omitted_times`,
+  `/batch_partial_times`, `/mixed_modes`, and `TestBatchEntryTimestampJSON`
+  all failed, each for the expected cause (missing root `required`;
+  `required: [key, value, created_at, updated_at]`; missing fallback `required`;
+  SDK rejection of the batch payload; zero timestamps serialized as zero
+  time). The five other rows of the table passed and stayed green throughout.
+- Red 2 — only the root fix applied: `batch_item`, `batch_omitted_times`,
+  `batch_partial_times`, `mixed_modes`, and `TestBatchEntryTimestampJSON`
+  still failed for the nested-requirement cause; everything else passed.
+- Green — timestamp `omitzero` applied: the full focused set and the memory
+  regressions (`TestSaveBatch`, `TestExportImportRoundTrip`,
+  `TestMemoryStore_ExportJSONL`, `TestMemoryStore_ImportJSONL`) passed;
+  `go test ./internal/server` also passed in full.
+
+The test file avoids referencing the wrapper by name so the red state
+compiles and fails on behaviour, not on a missing symbol. Synthetic
+zero-property coverage described in the earlier draft is provided indirectly
+by the telemetry-only pair (`get_metrics`, `reload_cache`) in
+`optional_roots`.
+
+Gates:
+
+- `go test ./internal/server -run 'TestRegisteredToolSchemas|TestDerivedSchemaFallback|TestRememberMCP|TestBatchEntryTimestampJSON' -count=1 -v` — pass.
+- `go test ./internal/memory -run 'TestSaveBatch|TestExportImportRoundTrip|TestMemoryStore_ExportJSONL|TestMemoryStore_ImportJSONL' -count=1` — pass.
+- `go test ./...` via `run-on-host --need any` — pass on `<windows-host>` (windows/amd64) before the red-first rework, and again on `<linux-host>` (linux/amd64) after it.
+- `python3 scripts/go_precheck.py internal/server/registration.go internal/server/registration_schema_test.go internal/memory/badger.go` — pass.
+- `go vet ./...` and `gofmt` — clean.
+- `make check-records`, `make markdownlint` — pass (rerun at completion).
+
+Not run: live rollout, install, registry re-sync, and `call_proxy` smoke test.
+That remains a separate owner decision. Commits were not created.

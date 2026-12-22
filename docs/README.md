@@ -41,6 +41,8 @@ This tree holds three kinds of document:
 | 0012 | PLAN | [Adopt go-selfupdate-lib for the self-update path](decisions/0012-PLAN-adopt-go-selfupdate-lib-for-self-update.md) | implemented |
 | 0013 | MADR | [Rewrite the repository's tooling shell scripts in Python](decisions/0013-MADR-rewrite-tooling-scripts-in-python.md) | accepted |
 | 0013 | PLAN | [Rewrite the repository's tooling shell scripts in Python](decisions/0013-PLAN-rewrite-tooling-scripts-in-python.md) | implemented |
+| 0014 | MADR | [Make derived tool requirements explicit and batch timestamps optional](decisions/0014-MADR-explicit-empty-required-in-derived-tool-schemas.md) | accepted |
+| 0014 | PLAN | [Make derived tool requirements explicit and batch timestamps optional](decisions/0014-PLAN-explicit-empty-required-in-derived-tool-schemas.md) | implemented |
 
 ## I want to…
 
