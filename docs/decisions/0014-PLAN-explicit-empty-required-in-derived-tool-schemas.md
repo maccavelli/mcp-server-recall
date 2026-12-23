@@ -260,3 +260,11 @@ matching the Makefile's `test` target, which uses no `-race`):
 - `<windows-host>` (windows/amd64, native, via `run-on-host --need windows --no-wsl`): exit 0; 9 packages ok, 0 FAIL,
   1 with no test files (`internal/lifecycle`).
 - `<macos-host>` (darwin/arm64, via `run-heavy`): exit 0; 9 packages ok, 0 FAIL.
+
+**Deviation, 2026-12-22 (after the push): CI's tidy check failed.** CI run on `5964649`, job "Go (linux/amd64;
+build on tag)", step "Go mod tidy is clean": `go mod tidy` moved `github.com/invopop/jsonschema v0.14.0` from `// indirect`
+to direct, because `internal/server/registration_schema_test.go` imports it for `TestDerivedSchemaFallback's` panicking
+`JSONSchema()` hook. No new module: the same version was already in the graph through mcplib (the MADR's context cites
+it). The local gates above never ran `go mod tidy`, so they missed it. Fix: `go mod tidy` (one line of `go.mod`, the
+`// indirect` dropped; `go.sum` unchanged). The darwin job was cancelled with no step run (no macOS runner was assigned), not by a failure; it runs again
+with the fix.
