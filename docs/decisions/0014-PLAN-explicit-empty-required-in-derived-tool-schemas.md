@@ -268,3 +268,32 @@ to direct, because `internal/server/registration_schema_test.go` imports it for 
 it). The local gates above never ran `go mod tidy`, so they missed it. Fix: `go mod tidy` (one line of `go.mod`, the
 `// indirect` dropped; `go.sum` unchanged). The darwin job was cancelled with no step run (no macOS runner was assigned), not by a failure; it runs again
 with the fix.
+
+**Deviation, 2026-12-22 (second CI failure, after the push of `eca0761`): CI lint failed on gocognit.** CI run 51205029331, job
+"Go (linux/amd64; build on tag)", step "Lint" (`make lint`, `golangci-lint run -c .golangci.yml ./...`, exit 2):
+`internal/server/registration_schema_test.go:154` `TestRegisteredToolSchemas` cognitive complexity 90 and `:475`
+`TestRememberMCP` cognitive complexity 123, against `gocognit` `min-complexity: 50` in `.golangci.yml`. Both functions nested every
+subtest body as a closure, and gocognit counts nested closures into the parent. Resolution, within the 0014 scope (test code only,
+no `//nolint`, `.golangci.yml` unchanged): each subtest body became a named top-level helper (`checkOptionalRoots`,
+`checkPreserveConstraints` with `namespaceEnum`, `checkBatchItem`, `checkDiagnostic`, `checkReload`; `rememberSingle`,
+`rememberBatchOmittedTimes`, `rememberBatchPartialTimes`, `rememberBatchExplicitTimes`, `rememberBatchUpdate`,
+`rememberEmptyEntriesWithSingle`, `rememberMissingSingleFields`, `rememberMixedModes`, `rememberInvalidStructure`,
+`rememberInvalidBatchValues`) and the parent only calls `t.Run(name, helper)`. Every subtest name and assertion is unchanged; the
+S1 to S15 rows still map to the same names. After: every function is below gocognit 15 (largest `checkBatchItem` 14,
+`rememberMixedModes` 13), measured with a scratch config at `min-complexity: 10`.
+
+Why the earlier local gates missed it: `scripts/go_precheck.py` runs only `gofmt -l` and `golint` over the staged `.go` files (read
+at HEAD; it never invokes `golangci-lint`, so `gocognit`, `gocyclo`, `gosec`, `staticcheck` and the other linters in
+`.golangci.yml` were not applied). The earlier passes also never ran `make lint` over the tree. `make lint` is the only gate that applies
+the repository linter set, and it covers test files (`run.tests: true`). Gate set to run before any push of this repository:
+`make lint`, `go vet ./...`, `gofmt -l cmd internal`, `GOTOOLCHAIN=local go mod tidy` with `go.mod`/`go.sum` unchanged,
+`CGO_ENABLED=0 go test ./...`, `python3 scripts/check_release_flags.py`, `sh -n` and `shellcheck -s sh scripts/install.sh`,
+`sh scripts/install_test.sh`, `make check-records`, `make markdownlint`.
+
+Evidence (2026-12-22, working tree on top of `eca0761`, uncommitted):
+
+- Subtest list of `go test ./internal/server -run 'TestRegisteredToolSchemas|TestRememberMCP|TestDerivedSchemaFallback|TestDerivedSchemaZeroProperty|TestBatchEntryTimestampJSON' -count=1 -v`: 31 `---` lines before and after, `diff` of the sorted lists empty, 31 PASS, 0 FAIL.
+- Plants re-run on scratch copies of HEAD with the refactored test file, each exit 1 (caught): S2 `TestRegisteredToolSchemas/preserve_constraints` (`save_to_recall required = [], want [...]`); S9b `TestRememberMCP/batch_update` (`created_at changed on update`); S13 with both layers faulted (`S13b`) `TestRememberMCP/invalid_structure/null_entries`.
+- `make lint` exit 0 ("0 issues"; before: exit 1, the two gocognit findings); `go vet ./...` exit 0; `gofmt -l cmd internal` exit 0, no output; `GOTOOLCHAIN=local go mod tidy` exit 0 and `git status --porcelain go.mod go.sum` empty; `python3 scripts/check_release_flags.py` exit 0; `sh -n` and `shellcheck -s sh scripts/install.sh` exit 0; `sh scripts/install_test.sh` exit 0; `make check-records` exit 0; `make markdownlint` exit 0.
+- `CGO_ENABLED=0 go test ./...` on `<linux-host>` (linux/amd64, bare, via `run-on-host --need linux --no-wsl`): exit 0, 9 packages ok.
+- Order note: the test refactor was written before this entry; the entry records it with its evidence in the same uncommitted change.
