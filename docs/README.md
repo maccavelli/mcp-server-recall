@@ -43,6 +43,8 @@ This tree holds three kinds of document:
 | 0013 | PLAN | [Rewrite the repository's tooling shell scripts in Python](decisions/0013-PLAN-rewrite-tooling-scripts-in-python.md) | implemented |
 | 0014 | MADR | [Make derived tool requirements explicit and batch timestamps optional](decisions/0014-MADR-explicit-empty-required-in-derived-tool-schemas.md) | accepted |
 | 0014 | PLAN | [Make derived tool requirements explicit and batch timestamps optional](decisions/0014-PLAN-explicit-empty-required-in-derived-tool-schemas.md) | implemented |
+| 0015 | MADR | [Make the pre-add wrapper run golangci-lint](decisions/0015-MADR-pre-add-wrapper-runs-golangci-lint.md) | accepted |
+| 0015 | PLAN | [Implement: Make the pre-add wrapper run golangci-lint](decisions/0015-PLAN-pre-add-wrapper-runs-golangci-lint.md) | implemented |
 
 ## I want to…
 
