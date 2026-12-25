@@ -45,6 +45,8 @@ This tree holds three kinds of document:
 | 0014 | PLAN | [Make derived tool requirements explicit and batch timestamps optional](decisions/0014-PLAN-explicit-empty-required-in-derived-tool-schemas.md) | implemented |
 | 0015 | MADR | [Make the pre-add wrapper run golangci-lint](decisions/0015-MADR-pre-add-wrapper-runs-golangci-lint.md) | accepted |
 | 0015 | PLAN | [Implement: Make the pre-add wrapper run golangci-lint](decisions/0015-PLAN-pre-add-wrapper-runs-golangci-lint.md) | implemented |
+| 0016 | MADR | [Let get query every namespace, including memories](decisions/0016-MADR-get-queries-all-namespaces.md) | accepted |
+| 0016 | PLAN | [Implement: Let get query every namespace, including memories](decisions/0016-PLAN-get-queries-all-namespaces.md) | proposed |
 
 ## I want to…
 
