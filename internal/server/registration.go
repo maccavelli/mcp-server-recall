@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 
+	"github.com/maccavelli/mcp-server-recall/internal/memory"
 	"github.com/maccavelli/mcplib"
 
 	mcpschema "github.com/maccavelli/mcplib/schema"
@@ -35,6 +37,36 @@ func deriveSchema[In any](namespaces ...string) func(*mcp.Tool) {
 	}
 }
 
+// getScope selects which get variant an endpoint registers
+// (0016-MADR-get-queries-all-namespaces.md S16, S32).
+type getScope int
+
+const (
+	// getScopeFull accepts memories and the all selector: stdio and /mcp/internal.
+	getScopeFull getScope = iota
+	// getScopeRestricted keeps the authorized enum and refuses memories: /mcp.
+	getScopeRestricted
+)
+
+// getEnum is get's namespace enum for a scope. A nil list stays nil (no enum,
+// as when the server has no config). The full scope appends memories, then
+// all, each only when absent (S1, S28).
+func getEnum(authorized []string, scope getScope) []string {
+	if authorized == nil {
+		return nil
+	}
+	enum := slices.Clone(authorized)
+	if scope != getScopeFull {
+		return enum
+	}
+	for _, name := range []string{nsMemories, memory.ReservedNamespaceAll} {
+		if !slices.Contains(enum, name) {
+			enum = append(enum, name)
+		}
+	}
+	return enum
+}
+
 func add[In any](
 	rs *MCPRecallServer,
 	srv *mcp.Server,
@@ -48,6 +80,21 @@ func add[In any](
 	var namespaces []string
 	if rs != nil && rs.cfg != nil {
 		namespaces = rs.cfg.AuthorizedNamespaces()
+	}
+	addNS(rs, srv, safeMap, name, desc, namespaces, handler)
+}
+
+// addNS registers a tool whose namespace enum is the given list.
+func addNS[In any](
+	rs *MCPRecallServer,
+	srv *mcp.Server,
+	safeMap map[string]bool,
+	name, desc string,
+	namespaces []string,
+	handler func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error),
+) {
+	if safeMap != nil && !safeMap[name] {
+		return
 	}
 
 	wrapped := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
@@ -67,7 +114,7 @@ func add[In any](
 	mcplib.HardenedAddTool(srv, &mcp.Tool{Name: name, Description: desc}, wrapped, mcplib.WithSchemaDerival(deriveSchema[In](namespaces...)))
 }
 
-func (rs *MCPRecallServer) registerAll(srv *mcp.Server, safeMap map[string]bool) {
+func (rs *MCPRecallServer) registerAll(srv *mcp.Server, safeMap map[string]bool, scope getScope) {
 	add(rs, srv, safeMap, "remember", "[DIRECTIVE: Dialogue Ingestion] Archives unstructured chat inputs into the semantic vector engine. Use exclusively to persist natural language human-agent interactions. [PROSE: Use this tool to save a conversational summary or informal note into the semantic memory database so it can be searched later.] Keywords: memorize-chat, archive-dialogue, persist-conversation-snippet", rs.handleRemember)
 	add(rs, srv, safeMap, "recall", "[DIRECTIVE: Historical Interaction Fetcher] Pulls verbatim transcripts of previous AI-human turns using a specific chronological token. Strictly for dialogue reconstruction. [PROSE: Use this tool to retrieve exactly what was said in a past conversation by referencing its specific dialogue identifier.] Keywords: read-transcript, fetch-chat-turn, reconstruct-historical-interaction", rs.handleRecall)
 	add(rs, srv, safeMap, "get_metrics", "[DIRECTIVE: Recall System Telemetry Monitor] Emits live instrumentation data for the recall server, including memory allocation, cache hit ratios, and storage volume statistics. [PROSE: Use this tool to check the system health, memory usage, or performance statistics of the recall database server.] Keywords: ram-instrumentation, runtime-statistics, monitor-storage-capacity", rs.handleGetMetrics)
@@ -92,7 +139,11 @@ func (rs *MCPRecallServer) registerAll(srv *mcp.Server, safeMap map[string]bool)
 		add(rs, srv, safeMap, "list", "[DIRECTIVE: String Array Generator] Outputs a flat list of all exact URIs within a partition. Use strictly to see what identifiers exist before attempting targeted lookups. [PROSE: Use this tool to get a full list of all available keys or record names within a specific namespace, like 'standards' or 'projects'.] Keywords: output-flat-list, show-identifier-strings, partition-uri-dump", rs.handleUniversalList)
 	}
 	if safeMap == nil || safeMap["get"] {
-		add(rs, srv, safeMap, "get", "[DIRECTIVE: Precision Payload Retriever] Retrieves strictly formatted JSON data by exact URI identifier, batch keys, or via programmatic attribute queries (tags, session_id, symbolname). [PROSE: Use this tool when you know the exact key or specific tags of a record and need to download its full content and metadata.] Keywords: retrieve-precision-data, read-specific-uri, attribute-query-retrieval", rs.handleUniversalGet)
+		var namespaces []string
+		if rs.cfg != nil {
+			namespaces = rs.cfg.AuthorizedNamespaces()
+		}
+		addNS(rs, srv, safeMap, "get", "[DIRECTIVE: Precision Payload Retriever] Retrieves strictly formatted JSON data by exact URI identifier, batch keys, or via programmatic attribute queries (tags, session_id, symbolname). [PROSE: Use this tool when you know the exact key or specific tags of a record and need to download its full content and metadata.] Keywords: retrieve-precision-data, read-specific-uri, attribute-query-retrieval", getEnum(namespaces, scope), rs.getHandler(scope))
 	}
 	if safeMap == nil || safeMap["delete"] {
 		add(rs, srv, safeMap, "delete", "[DIRECTIVE: Targeted URI Destructor] Hard-deletes a single structural entity using its exact string identifier. Distinct from garbage collection or conversational erasure. [PROSE: Use this tool to permanently and precisely delete a specific memory, standard, or record from the database by its exact key.] Keywords: hard-delete-entity, obliterate-specific-uri, targeted-structural-removal", rs.handleUniversalDelete)
@@ -104,7 +155,7 @@ func (rs *MCPRecallServer) registerAll(srv *mcp.Server, safeMap map[string]bool)
 
 // registerTools registers all MCP tools on the primary server.
 func (rs *MCPRecallServer) registerTools() {
-	rs.registerAll(rs.mcpServer, nil)
+	rs.registerAll(rs.mcpServer, nil, getScopeFull)
 	slog.Info("All hardened and featured tools registered")
 }
 
@@ -128,7 +179,7 @@ func (rs *MCPRecallServer) RegisterSafeTools(srv *mcp.Server) {
 	for _, name := range safeConfig {
 		safeMap[name] = true
 	}
-	rs.registerAll(srv, safeMap)
+	rs.registerAll(srv, safeMap, getScopeRestricted)
 	slog.Info("All safe tools are now registered to secondary server endpoint", fieldCount, len(safeConfig))
 }
 
@@ -139,6 +190,6 @@ func (rs *MCPRecallServer) RegisterSafeToolsInternal(srv *mcp.Server) {
 	for _, name := range safeConfig {
 		safeMap[name] = true
 	}
-	rs.registerAll(srv, safeMap)
+	rs.registerAll(srv, safeMap, getScopeFull)
 	slog.Info("All internal safe tools are now registered to local server endpoint", fieldCount, len(safeConfig))
 }

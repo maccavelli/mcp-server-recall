@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,22 +93,301 @@ func newSchemaFixture(t *testing.T) *schemaFixture {
 
 func (f *schemaFixture) toolSchemas() map[string]map[string]any {
 	f.t.Helper()
+	return clientToolSchemas(f.ctx, f.t, f.client)
+}
+
+// clientToolSchemas lists a client session's tools and decodes each wire
+// input schema.
+func clientToolSchemas(ctx context.Context, t *testing.T, cc *mcp.ClientSession) map[string]map[string]any {
+	t.Helper()
 	schemas := map[string]map[string]any{}
-	for tool, err := range f.client.Tools(f.ctx, nil) {
+	for tool, err := range cc.Tools(ctx, nil) {
 		if err != nil {
-			f.t.Fatalf("list tools: %v", err)
+			t.Fatalf("list tools: %v", err)
 		}
 		raw, err := json.Marshal(tool.InputSchema)
 		if err != nil {
-			f.t.Fatalf("marshal schema for %s: %v", tool.Name, err)
+			t.Fatalf("marshal schema for %s: %v", tool.Name, err)
 		}
 		var m map[string]any
 		if err := json.Unmarshal(raw, &m); err != nil {
-			f.t.Fatalf("decode wire schema for %s: %v", tool.Name, err)
+			t.Fatalf("decode wire schema for %s: %v", tool.Name, err)
 		}
 		schemas[tool.Name] = m
 	}
 	return schemas
+}
+
+// connectEndpoint builds a fresh MCP server the way an HTTP endpoint does
+// (register is RegisterSafeTools or RegisterSafeToolsInternal), connects an
+// in-memory client to it, and returns the client session.
+func connectEndpoint(t *testing.T, fx *schemaFixture, register func(*mcp.Server)) *mcp.ClientSession {
+	t.Helper()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "recall-endpoint-test", Version: "0"}, nil)
+	register(srv)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(fx.ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := mcp.NewClient(&mcp.Implementation{Name: "probe", Version: "0"}, nil).Connect(fx.ctx, clientTransport, nil)
+	if err != nil {
+		_ = ss.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cc.Close()
+		_ = ss.Close()
+	})
+	return cc
+}
+
+// enumStrings returns get's namespace enum as strings.
+func enumStrings(t *testing.T, schema map[string]any) []string {
+	t.Helper()
+	var out []string
+	for _, v := range namespaceEnum(t, schema) {
+		s, ok := v.(string)
+		if !ok {
+			t.Fatalf("enum value %v is not a string", v)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// S1, S32: the get enum per endpoint (0016-MADR-get-queries-all-namespaces.md).
+func TestGetNamespaceEnumPerEndpoint(t *testing.T) {
+	fx := newSchemaFixture(t)
+	authorized := fx.rs.cfg.AuthorizedNamespaces()
+	full := append(slices.Clone(authorized), nsMemories, "all")
+
+	cases := []struct {
+		name    string
+		schemas func(t *testing.T) map[string]map[string]any
+		want    []string
+	}{
+		{"stdio", func(_ *testing.T) map[string]map[string]any { return fx.toolSchemas() }, full},
+		{"internal", func(t *testing.T) map[string]map[string]any {
+			return clientToolSchemas(fx.ctx, t, connectEndpoint(t, fx, fx.rs.RegisterSafeToolsInternal))
+		}, full},
+		{"mcp", func(t *testing.T) map[string]map[string]any {
+			return clientToolSchemas(fx.ctx, t, connectEndpoint(t, fx, fx.rs.RegisterSafeTools))
+		}, authorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			schema, ok := tc.schemas(t)["get"]
+			if !ok {
+				t.Fatalf("%s endpoint does not register get", tc.name)
+			}
+			if got := enumStrings(t, schema); !slices.Equal(got, tc.want) {
+				t.Errorf("%s get enum = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// S16: get on /mcp keeps the authorized enum and refuses memories on every path.
+func TestSafeGetRejectsMemories(t *testing.T) {
+	fx := newSchemaFixture(t)
+	safe := connectEndpoint(t, fx, fx.rs.RegisterSafeTools)
+
+	t.Run("enum", func(t *testing.T) {
+		got := enumStrings(t, clientToolSchemas(fx.ctx, t, safe)["get"])
+		if slices.Contains(got, nsMemories) || slices.Contains(got, "all") {
+			t.Errorf("S16 /mcp get enum = %v, want neither memories nor all", got)
+		}
+	})
+	t.Run("wire_memories", func(t *testing.T) {
+		res, err := safe.CallTool(fx.ctx, &mcp.CallToolParams{Name: "get", Arguments: map[string]any{"namespace": nsMemories, "key": "k"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError {
+			t.Errorf("S16 /mcp get memories: want IsError, got %s", callContentText(res))
+		}
+	})
+	restricted := map[string]UniversalGetInput{
+		"handler_key":   {Namespace: nsMemories, Key: "k"},
+		"handler_keys":  {Namespace: nsMemories, Keys: []string{"k"}},
+		"handler_query": {Namespace: nsMemories, Query: &AttributeQuery{Tags: []string{"t"}}},
+	}
+	for name, in := range restricted {
+		t.Run(name, func(t *testing.T) {
+			res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, in, getScopeRestricted)
+			if !errors.Is(err, errRestrictedMemories) || res != nil {
+				t.Errorf("S16 %s: want errRestrictedMemories and no result, got err=%v res=%v", name, err, res)
+			}
+		})
+	}
+	t.Run("handler_all_not_selector", func(t *testing.T) {
+		if _, err := fx.store.Save(fx.ctx, "t", "mem-hidden", "content-mem-hidden", "c", nil, memory.DomainMemories, 0); err != nil {
+			t.Fatal(err)
+		}
+		res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, UniversalGetInput{Namespace: "all", Key: "mem-hidden"}, getScopeRestricted)
+		if err == nil || !strings.Contains(err.Error(), "invalid namespace") || res != nil {
+			t.Errorf("S16 restricted all: want the invalid-namespace error and no record, got err=%v res=%v", err, res)
+		}
+	})
+	t.Run("dynamic_memories", testSafeGetDynamicMemories)
+}
+
+// testSafeGetDynamicMemories is S16 on a real install: the dynamic-namespace
+// cache lists memories once a memories record exists, so the /mcp enum is
+// data-driven and advertises memories. The handler is the guard: key, keys,
+// and query calls on /mcp are still refused, and no record content leaks.
+func testSafeGetDynamicMemories(t *testing.T) {
+	fx := newSchemaFixture(t)
+	writeDynamicNamespaces(t, fx, nsMemories)
+	if _, err := fx.store.Save(fx.ctx, "t", "mem-dyn", "content-mem-dyn", "c", []string{"dyn-tag"}, memory.DomainMemories, 0); err != nil {
+		t.Fatal(err)
+	}
+	safe := connectEndpoint(t, fx, fx.rs.RegisterSafeTools)
+	if got := enumStrings(t, clientToolSchemas(fx.ctx, t, safe)["get"]); !slices.Contains(got, nsMemories) {
+		t.Fatalf("S16 dynamic memories: /mcp get enum = %v, want memories from the dynamic cache", got)
+	}
+	calls := []struct {
+		name string
+		args map[string]any
+	}{
+		{"key", map[string]any{"namespace": nsMemories, "key": "mem-dyn"}},
+		{"keys", map[string]any{"namespace": nsMemories, "keys": []string{"mem-dyn"}}},
+		{"query", map[string]any{"namespace": nsMemories, "query": map[string]any{"tags": []string{"dyn-tag"}}}},
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := safe.CallTool(fx.ctx, &mcp.CallToolParams{Name: "get", Arguments: c.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := callContentText(res)
+			if !res.IsError || !strings.Contains(text, errRestrictedMemories.Error()) || strings.Contains(text, "content-mem-dyn") {
+				t.Errorf("S16 dynamic_memories %s: want IsError with errRestrictedMemories and no record, got IsError=%v %s", c.name, res.IsError, text)
+			}
+		})
+	}
+}
+
+// S28: a namespace named all in the authorized list (here the dynamic cache).
+func TestConfiguredAllNamespace(t *testing.T) {
+	setup := func(t *testing.T) *schemaFixture {
+		t.Helper()
+		fx := newSchemaFixture(t)
+		writeDynamicNamespaces(t, fx, nsAll)
+		fx.rs.ReloadTools()
+		return fx
+	}
+	t.Run("enum_once", func(t *testing.T) {
+		fx := setup(t)
+		got := enumStrings(t, fx.toolSchemas()["get"])
+		count := 0
+		for _, n := range got {
+			if n == nsAll {
+				count++
+			}
+		}
+		if count != 1 || !slices.Contains(got, nsMemories) {
+			t.Errorf("S28 get enum with all configured = %v, want all exactly once and memories", got)
+		}
+	})
+	t.Run("save_refused", func(t *testing.T) {
+		fx := setup(t)
+		res, err := fx.callTool("save_to_recall", map[string]any{
+			"namespace": nsAll, "key": "cfg-all", "server_id": "s", "project_id": "p", "outcome": "ok", "state_data": "x",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError || !strings.Contains(callContentText(res), `namespace "all" is reserved`) {
+			t.Errorf("S28 save_to_recall to a configured all: want the reservation error, got IsError=%v %s", res.IsError, callContentText(res))
+		}
+	})
+	t.Run("get_is_selector", func(t *testing.T) {
+		fx := setup(t)
+		seedRecord(t, fx, "cfg-mem", memory.DomainMemories)
+		res := getWire(t, fx, map[string]any{"namespace": nsAll, "key": "cfg-mem"})
+		if res.IsError || resultData(t, res)[fieldDomain] != memory.DomainMemories {
+			t.Errorf("S28 get all with all configured: want the memories record, got IsError=%v %s", res.IsError, callContentText(res))
+		}
+	})
+	t.Run("fanout_scans_listed_all", func(t *testing.T) {
+		fx := setup(t)
+		domains := fx.rs.fanOutDomains()
+		if !slices.Contains(domains, nsAll) {
+			t.Fatalf("S28 fan-out domains %v do not include a configured all", domains)
+		}
+		var visited []string
+		scan := func(_ context.Context, domain string, _ *memory.AttributeQuery) (map[string]*memory.Record, error) {
+			visited = append(visited, domain)
+			return nil, nil
+		}
+		if _, err := fanOutAttributeScan(fx.ctx, domains, &memory.AttributeQuery{Tags: []string{"x"}}, scan); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(visited, nsAll) {
+			t.Errorf("S28 fan-out visited %v, want it to scan all", visited)
+		}
+	})
+}
+
+// S11: an unknown namespace fails on the wire and at the handler.
+func TestGetRejectsUnknownNamespace(t *testing.T) {
+	fx := newSchemaFixture(t)
+	t.Run("wire", func(t *testing.T) {
+		res, err := fx.callTool("get", map[string]any{"namespace": "bogus", "key": "k"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError || !strings.Contains(callContentText(res), `validating "arguments"`) {
+			t.Errorf("S11 wire: want the SDK enum rejection, got IsError=%v %s", res.IsError, callContentText(res))
+		}
+	})
+	t.Run("handler", func(t *testing.T) {
+		cases := map[string]UniversalGetInput{
+			"key":   {Namespace: "bogus", Key: "k"},
+			"keys":  {Namespace: "bogus", Keys: []string{"k"}},
+			"query": {Namespace: "bogus", Query: &AttributeQuery{Tags: []string{"t"}}},
+		}
+		for name, in := range cases {
+			_, _, err := fx.rs.handleUniversalGet(fx.ctx, nil, in)
+			if err == nil || !strings.Contains(err.Error(), "invalid namespace") {
+				t.Errorf("S11 handler %s: want the invalid-namespace error, got %v", name, err)
+			}
+		}
+	})
+}
+
+// S18: namespace stays required on get.
+func TestGetRequiresNamespace(t *testing.T) {
+	fx := newSchemaFixture(t)
+	t.Run("schema_required", func(t *testing.T) {
+		got, present := requiredRoot(fx.toolSchemas()["get"])
+		if !present || len(got) != 1 || got[0] != "namespace" {
+			t.Errorf("S18 get required = %v (present %v), want [namespace]", got, present)
+		}
+	})
+	wire := map[string]map[string]any{
+		"wire_omitted": {"key": "k"},
+		"wire_empty":   {"namespace": "", "key": "k"},
+	}
+	for name, args := range wire {
+		t.Run(name, func(t *testing.T) {
+			res, err := fx.callTool("get", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.IsError || !strings.Contains(callContentText(res), `validating "arguments"`) {
+				t.Errorf("S18 %s: want the SDK schema rejection, got IsError=%v %s", name, res.IsError, callContentText(res))
+			}
+		})
+	}
+	t.Run("handler_empty", func(t *testing.T) {
+		_, _, err := fx.rs.handleUniversalGet(fx.ctx, nil, UniversalGetInput{Key: "k"})
+		if err == nil || !strings.Contains(err.Error(), "invalid namespace") {
+			t.Errorf("S18 handler with an empty namespace: want the invalid-namespace error, got %v", err)
+		}
+	})
 }
 
 func schemaJSON(t *testing.T, v any) []byte {
@@ -230,18 +511,30 @@ func checkPreserveConstraints(t *testing.T, fx *schemaFixture, schemas map[strin
 			t.Errorf("%s required = %v, want %v", name, gotStrings, want)
 		}
 	}
-	// get's enum must mirror the configured namespace list.
+	// get's enum on stdio is the configured namespace list, then memories,
+	// then all (0016-MADR-get-queries-all-namespaces.md S1).
 	namespaces := fx.rs.cfg.AuthorizedNamespaces()
 	if len(namespaces) == 0 {
 		t.Fatal("fixture must see a non-empty namespace list")
 	}
 	gotEnum := namespaceEnum(t, schemas["get"])
-	wantEnum := make([]any, 0, len(namespaces))
+	wantEnum := make([]any, 0, len(namespaces)+2)
 	for _, n := range namespaces {
 		wantEnum = append(wantEnum, n)
 	}
+	wantEnum = append(wantEnum, "memories", "all")
 	if !reflect.DeepEqual(gotEnum, wantEnum) {
 		t.Errorf("get namespace enum = %v, want %v", gotEnum, wantEnum)
+	}
+	// Every other namespace-bearing tool keeps the configured list alone.
+	authorized := make([]any, 0, len(namespaces))
+	for _, n := range namespaces {
+		authorized = append(authorized, n)
+	}
+	for _, name := range []string{"save_to_recall", "search", "list", "delete", "update_in_recall"} {
+		if got := namespaceEnum(t, schemas[name]); !reflect.DeepEqual(got, authorized) {
+			t.Errorf("%s namespace enum = %v, want %v", name, got, authorized)
+		}
 	}
 }
 
@@ -333,6 +626,11 @@ func checkReload(t *testing.T, fx *schemaFixture) {
 		if string(schemaJSON(t, got)) != string(want) {
 			t.Errorf("tool %s schema changed across reload with unchanged config", name)
 		}
+	}
+	// stdio's get keeps memories and all after a reload (0016-MADR S26).
+	enum := namespaceEnum(t, after["get"])
+	if n := len(enum); n < 2 || enum[n-2] != "memories" || enum[n-1] != "all" {
+		t.Errorf("get namespace enum after reload = %v, want it to end with memories, all", enum)
 	}
 }
 

@@ -155,10 +155,13 @@ func TestHandleUniversal_BatchGet(t *testing.T) {
 		t.Errorf("expected isError=true for empty keys")
 	}
 
-	// Memories namespace (should fail)
-	_, _, err = srv.executeBatchGet(ctx, req, UniversalGetInput{Namespace: "memories", Keys: []string{"k1"}})
-	if err == nil {
-		t.Errorf("expected error for memories namespace in batch get")
+	// Memories namespace (accepted on full endpoints, 0016-MADR S3)
+	res, _, err = srv.executeBatchGet(ctx, req, UniversalGetInput{Namespace: "memories", Keys: []string{"k1"}})
+	if err != nil {
+		t.Fatalf("expected nil error for memories namespace in batch get, got: %v", err)
+	}
+	if res.IsError {
+		t.Errorf("did not expect error in memories batch get result")
 	}
 
 	// Valid namespace
@@ -176,15 +179,18 @@ func TestHandleUniversal_AttributeGet(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	// Memories namespace (should fail)
+	// Memories namespace (accepted on full endpoints, 0016-MADR S4)
 	req := buildReq(`{}`)
-	_, _, err := srv.executeAttributeGet(ctx, req, UniversalGetInput{Namespace: "memories"})
-	if err == nil {
-		t.Errorf("expected error for memories namespace in attribute get")
+	res, _, err := srv.executeAttributeGet(ctx, req, UniversalGetInput{Namespace: "memories", Query: &AttributeQuery{Tags: []string{"tag1"}}})
+	if err != nil {
+		t.Fatalf("expected nil error for memories namespace in attribute get, got: %v", err)
+	}
+	if res.IsError {
+		t.Errorf("did not expect error in memories attribute get result")
 	}
 
 	// Valid namespace
-	res, _, err := srv.executeAttributeGet(ctx, req, UniversalGetInput{
+	res, _, err = srv.executeAttributeGet(ctx, req, UniversalGetInput{
 		Namespace: "standards",
 		Query: &AttributeQuery{
 			Tags: []string{"tag1"},

@@ -29,6 +29,11 @@ rejection, so use the exact field names below.
 appears on both HTTP endpoints even if omitted from YAML. The default `/mcp`
 set is restricted but not read-only because it includes `save_to_recall`.
 
+`get` is on all three endpoints, in two variants. On `/mcp` it keeps the
+authorized-namespace enum and refuses `memories`. On stdio and `/mcp/internal`
+it also accepts `memories` and the every-namespace selector `all` (see
+[`get`](#get)).
+
 Restart the server after changing `safetools` or `safetools_internal`.
 
 ## Storage namespaces
@@ -54,7 +59,7 @@ universal-tool dispatch is operation-specific:
 
 | Namespace | Save | Get | Search | List | Delete |
 |---|---:|---:|---:|---:|---:|
-| `memories` | `remember` | `recall` | Yes | Yes | `forget` |
+| `memories` | `remember` | `recall`, or `get` on stdio and `/mcp/internal` | Yes | Yes | `forget` |
 | `standards` | Yes | Yes | Yes | Yes | Yes |
 | `projects` | Yes | Yes | Yes | Yes | Yes |
 | `sessions` | Yes | Yes | Yes | Yes | Yes |
@@ -151,8 +156,28 @@ schema but is not persisted in the current record model.
 
 ### `get`
 
-Supports an exact `key`, batch `keys` for non-memory namespaces, or an attribute
-`query` for non-memory namespaces. `key` and `keys` are mutually exclusive.
+`namespace` is required. Give an exact `key`, batch `keys`, or an attribute
+`query`; `key` and `keys` are mutually exclusive.
+
+On stdio and `/mcp/internal`, `namespace` also accepts:
+
+- `memories`: a `key` reads one memory as `recall` does, `keys` returns only
+  memories records, and a `query` scans the memories domain (an empty `query`
+  returns every memory, as it does for any one named namespace);
+- `all`: every stored namespace, memories and dynamic namespaces included. A
+  `key` returns `data.key`, `data.domain`, and `data.record` from whichever
+  namespace holds it. `keys` returns every record found, with no namespace
+  filter. A `query` scans each namespace in turn and merges the matches by key;
+  it needs at least one of `tags`, `session_id`, `symbolname`, `source_path`,
+  or `category`, and an empty one is refused. There is no result limit, so a
+  broad filter returns every match in one response.
+
+On `/mcp`, `get` keeps the authorized-namespace enum, refuses `memories` on
+every path, and does not treat `all` as a selector.
+
+Every returned record carries its `domain`. A single-key miss is a tool error;
+a batch lists misses under `missing`; a query that matches nothing returns
+`found: 0`.
 
 ```json
 {
@@ -163,6 +188,12 @@ Supports an exact `key`, batch `keys` for non-memory namespaces, or an attribute
     "symbolname": "RetryPolicy"
   }
 }
+```
+
+Every namespace at once (stdio and `/mcp/internal`):
+
+```json
+{"namespace": "all", "query": {"tags": ["domain:payments"]}}
 ```
 
 Attribute fields are `tags`, `tag_match_mode`, `session_id`, `symbolname`,

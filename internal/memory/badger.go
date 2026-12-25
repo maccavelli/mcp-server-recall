@@ -850,6 +850,9 @@ func (s *MemoryStore) Save(ctx context.Context, title, key, content, category st
 	if domain == "" {
 		domain = DomainMemories
 	}
+	if err := ValidateDomainName(domain); err != nil {
+		return nil, err
+	}
 
 	// Reject anything that cannot be encoded into an index key, before any write
 	// occurs, so a rejected record leaves no partial index behind (0006-MADR).
@@ -2467,6 +2470,27 @@ type BatchError struct {
 	Error string `json:"error"`
 }
 
+// validateBatchEntries validates the whole batch before any of it is written
+// (0006-MADR). Rejecting mid-batch would leave earlier entries indexed and later
+// ones not. An entry with no domain is checked as memories. The reserved name
+// "all" is refused (0016-MADR S21, S30).
+func validateBatchEntries(entries []BatchEntry) error {
+	for i := range entries {
+		e := &entries[i]
+		domain := e.Domain
+		if domain == "" {
+			domain = DomainMemories
+		}
+		if rErr := ValidateDomainName(domain); rErr != nil {
+			return fmt.Errorf("entry %q: %w", e.Key, rErr)
+		}
+		if vErr := ValidateIndexable(domain, e.Key, e.Category, e.Tags); vErr != nil {
+			return fmt.Errorf("entry %q: %w", e.Key, vErr)
+		}
+	}
+	return nil
+}
+
 // SaveBatch atomically stores multiple entries in a single BadgerDB transaction.
 // All entries are committed together; if any fails, the entire batch is rolled back.
 func (s *MemoryStore) SaveBatch(ctx context.Context, entries []BatchEntry) (stored int, batchErrors []BatchError, err error) {
@@ -2477,17 +2501,8 @@ func (s *MemoryStore) SaveBatch(ctx context.Context, entries []BatchEntry) (stor
 		return 0, nil, fmt.Errorf("batch size %d exceeds maximum of %d", len(entries), s.maxBatchSize)
 	}
 
-	// Validate the whole batch before writing any of it (0006-MADR). Rejecting
-	// mid-batch would leave earlier entries indexed and later ones not.
-	for i := range entries {
-		e := &entries[i]
-		domain := e.Domain
-		if domain == "" {
-			domain = DomainMemories
-		}
-		if vErr := ValidateIndexable(domain, e.Key, e.Category, e.Tags); vErr != nil {
-			return 0, nil, fmt.Errorf("entry %q: %w", e.Key, vErr)
-		}
+	if vErr := validateBatchEntries(entries); vErr != nil {
+		return 0, nil, vErr
 	}
 
 	s.mu.Lock()

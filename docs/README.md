@@ -46,7 +46,7 @@ This tree holds three kinds of document:
 | 0015 | MADR | [Make the pre-add wrapper run golangci-lint](decisions/0015-MADR-pre-add-wrapper-runs-golangci-lint.md) | accepted |
 | 0015 | PLAN | [Implement: Make the pre-add wrapper run golangci-lint](decisions/0015-PLAN-pre-add-wrapper-runs-golangci-lint.md) | implemented |
 | 0016 | MADR | [Let get query every namespace, including memories](decisions/0016-MADR-get-queries-all-namespaces.md) | accepted |
-| 0016 | PLAN | [Implement: Let get query every namespace, including memories](decisions/0016-PLAN-get-queries-all-namespaces.md) | proposed |
+| 0016 | PLAN | [Implement: Let get query every namespace, including memories](decisions/0016-PLAN-get-queries-all-namespaces.md) | implemented 2026-12-25 |
 
 ## I want to…
 

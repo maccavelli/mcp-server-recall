@@ -1,5 +1,5 @@
 ---
-status: "proposed"
+status: "implemented"
 date: 2026-12-25
 associated-madr: "0016-MADR-get-queries-all-namespaces.md"
 ---
@@ -57,7 +57,7 @@ Files and functions this phase changes. Nothing else is edited.
 | File | Change |
 |---|---|
 | `internal/memory/reserved.go` (new) | `ReservedNamespaceAll`, `ErrReservedNamespace`, `ValidateDomainName` |
-| `internal/memory/badger.go` | `Save`, `SaveBatch` call `ValidateDomainName` |
+| `internal/memory/badger.go` | `Save` calls `ValidateDomainName`; new `validateBatchEntries` (D1) holds `SaveBatch`'s validate-all loop and calls it |
 | `internal/memory/ingest.go` | `ProcessPath` calls `ValidateDomainName` first |
 | `internal/server/registration.go` | `getScope` type; `addNS`; `add` delegates to it; `getEnum`; `registerAll` takes a scope; `registerTools`, `RegisterSafeTools`, `RegisterSafeToolsInternal` pass it |
 | `internal/server/handlers_consolidated.go` | `UniversalGetInput` tags; `getHandler`; `handleUniversalGet` wraps new `handleUniversalGetScoped`; `executeBatchGet` and `executeAttributeGet` wrap new `…Scoped` variants; new `getAllByKey`, `attributeQueryEmpty`, `fanOutDomains`, `fanOutAttributeScan`, `errRestrictedMemories`; `handleUpdateInRecall` guard |
@@ -86,7 +86,9 @@ handler defense (S33), a changelog file (S35), mcplib's comment (S37).
    are written now and run against the unchanged code with
    `go test ./internal/server/ ./internal/memory/ -run '<the new names>'`;
    record each failure reason in the execution record. A test that fails for
-   a fixture reason, or passes, is fixed before Step 3. A test that needs a
+   a fixture reason, or passes, is fixed before Step 3 (D2, 2026-12-25: except
+   the S9, S10, S11, S17, and S18 tests, which pin unchanged behavior and pass
+   at HEAD; their red evidence is their caught plant). A test that needs a
    new identifier (`ValidateDomainName`, `ErrReservedNamespace`,
    `handleUniversalGetScoped`, `getScopeRestricted`, `fanOutAttributeScan`,
    `fanOutDomains`) is written in
@@ -110,8 +112,14 @@ handler defense (S33), a changelog file (S35), mcplib's comment (S37).
 
    In `Save`, after `if domain == "" { domain = DomainMemories }` and before
    `ValidateIndexable`, return `nil, err` from `ValidateDomainName(domain)`.
-   In `SaveBatch`'s validate-all loop, after the domain default, return
-   `0, nil, fmt.Errorf("entry %q: %w", e.Key, err)`. In `ProcessPath`, make
+   ~~In `SaveBatch`'s validate-all loop, after the domain default, return
+   `0, nil, fmt.Errorf("entry %q: %w", e.Key, err)`.~~ (Replaced by D1,
+   2026-12-25.) Move `SaveBatch`'s validate-all loop into a new
+   `validateBatchEntries(entries []BatchEntry) error` in `badger.go`, which
+   `SaveBatch` calls before taking the lock and returns as `0, nil, err`. In
+   the helper's loop, after the domain default, return
+   `fmt.Errorf("entry %q: %w", e.Key, err)` from `ValidateDomainName(domain)`,
+   before `ValidateIndexable`. In `ProcessPath`, make
    `ValidateDomainName(domain)` the first statement, returning `0, err`.
 4. **Two `get` registrations.** In `registration.go`:
    * `type getScope int` with `getScopeFull` and `getScopeRestricted`.
@@ -221,15 +229,15 @@ array) into `fx.rs.cfg.AppConfigDir()`.
 | S6 | `handlers_get_all_test.go` | `TestGetAllByKeys` | keys in three domains all in `entries`; an unknown key in `missing`; a duplicated key yields one entry; an empty key gives `IsError` |
 | S7, S20 | `handlers_get_all_test.go` | `TestGetAllByAttributes` | a shared tag seeded in memories, standards, sessions returns all three, `found: 3` |
 | S8 | `handlers_get_all_test.go` | `TestGetAllRejectsEmptyQuery` | Go error for `{}`, `tag_match_mode` only, `tags: []`, `session_id: ""`; `tags: [""]` is not rejected |
-| S9 | `handlers_get_all_test.go` | `TestGetAllRequiresSelector` | `namespace: all` alone, and with top-level `session_id`, give the "strictly required" error |
-| S10 | `handlers_get_all_test.go` | `TestGetRejectsKeyAndKeys` | mutual-exclusion error for `all`, `memories`, `standards` |
-| S11 | `registration_schema_test.go` | `TestGetRejectsUnknownNamespace` | `wire`: `IsError` with `validating "arguments"`; `handler`: invalid-namespace error on key, keys, and query paths |
+| S9 | `handlers_get_all_test.go` | `TestGetAllRequiresSelector` | `namespace: all` alone, and with top-level `session_id`, give the "strictly required" error. Passes at HEAD by decision; its red evidence is its caught plant (D2) |
+| S10 | `handlers_get_all_test.go` | `TestGetRejectsKeyAndKeys` | mutual-exclusion error for `all`, `memories`, `standards`. Passes at HEAD by decision; its red evidence is its caught plant (D2) |
+| S11 | `registration_schema_test.go` | `TestGetRejectsUnknownNamespace` | `wire`: `IsError` with `validating "arguments"`; `handler`: invalid-namespace error on key, keys, and query paths. Passes at HEAD by decision; its red evidence is its caught plant (D2) |
 | S12 | `handlers_get_all_test.go` | `TestGetBatchOverLimitIncludesAll` | 17 keys (fixture `MaxBatchSize: 16`) under `all` and `memories` give `IsError` "exceeds maximum" |
 | S13 | `handlers_get_all_test.go` | `TestGetAllAttributeCancel` | `between_domains`: `fanOutAttributeScan` with a scan wrapper that cancels after the first domain, a match only in memories, later domains empty; `errors.Is(err, context.Canceled)` and a nil map. `handler_precancelled`: empty store, cancelled context, `IsError` containing "context canceled" |
 | S14 | `handlers_get_all_test.go` | `TestGetAllIncludesDynamicNamespace` | a record in dynamic `custom_ns` (cache file) is returned by an `all` tag query |
-| S16 | `registration_schema_test.go` | `TestSafeGetRejectsMemories` | `enum`: `/mcp` enum lacks `memories` and `all`; `wire_memories`: `IsError`; `handler_key`, `handler_keys`, `handler_query`: `handleUniversalGetScoped(…, getScopeRestricted)` returns `errRestrictedMemories`; `handler_all_not_selector`: restricted `all` plus a memories key returns the invalid-namespace error and no record |
-| S17 | `handlers_get_all_test.go` | `TestGetNamedNamespaceWrongDomain` | a memories key under `standards`, `projects`, `sessions`: each handler's wrong-domain text, and the record content absent from the result |
-| S18 | `registration_schema_test.go` | `TestGetRequiresNamespace` | `schema_required` is `["namespace"]`; `wire_omitted` and `wire_empty` are `IsError`; `handler_empty` returns the invalid-namespace error |
+| S16 | `registration_schema_test.go` | `TestSafeGetRejectsMemories` | `enum`: `/mcp` enum lacks `memories` and `all`; `wire_memories`: `IsError`; `handler_key`, `handler_keys`, `handler_query`: `handleUniversalGetScoped(…, getScopeRestricted)` returns `errRestrictedMemories`; `handler_all_not_selector`: restricted `all` plus a memories key returns the invalid-namespace error and no record; `dynamic_memories` (added after review, 2026-12-25): with `memories` in the dynamic cache, the `/mcp` enum lists `memories`, and `get` with key, keys, and query is still `IsError` with `errRestrictedMemories` and no record content |
+| S17 | `handlers_get_all_test.go` | `TestGetNamedNamespaceWrongDomain` | a memories key under `standards`, `projects`, `sessions`: each handler's wrong-domain text, and the record content absent from the result. Passes at HEAD by decision; its red evidence is its caught plant (D2) |
+| S18 | `registration_schema_test.go` | `TestGetRequiresNamespace` | `schema_required` is `["namespace"]`; `wire_omitted` and `wire_empty` are `IsError`; `handler_empty` returns the invalid-namespace error. Passes at HEAD by decision; its red evidence is its caught plant (D2) |
 | S19 | `handlers_get_all_test.go` | `TestGetAllMissShapes` | `bad_input` Go error; `single_miss` `IsError`; `batch_miss` success with `missing`; `attribute_miss` success with `found: 0`; `cancel` `IsError` |
 | S21, S29, S31 | `internal/memory/reserved_namespace_test.go` | `TestSaveRejectsReservedNamespace` | `save`, `save_batch`, `process_path_file`, `process_path_dir` return `ErrReservedNamespace` (`errors.Is`) and store nothing; `case_variant_allowed` stores under `All` |
 | S21 | `write_reserved_test.go` | `TestWriteToolsRejectAllNamespace` | handler calls with `all` in the dynamic cache: `save_to_recall`, `ingest_files` (temp dir), `import_records` (file in the export dir), `update_in_recall` each return `IsError` naming the reservation, and no record has domain `all` |
@@ -266,6 +274,7 @@ execution record. Never leave a plant in the tree.
 | S14 | `fanOutDomains` returns `AllDomains` only | `TestGetAllIncludesDynamicNamespace` |
 | S16 | `RegisterSafeTools` passes `getScopeFull` | `TestSafeGetRejectsMemories/enum` |
 | S16 | delete the restricted `memories` check in the handler | `TestSafeGetRejectsMemories/handler_key` |
+| S16 | the same deletion (added after review, 2026-12-25) | `TestSafeGetRejectsMemories/dynamic_memories/key` |
 | S17 | route named `standards` single key to `getAllByKey` | `TestGetNamedNamespaceWrongDomain` |
 | S18 | tag `Namespace` with `omitempty` | `TestGetRequiresNamespace/schema_required` |
 | S19 | `getAllByKey` returns success with `found: 0` on a miss | `TestGetAllMissShapes/single_miss` |
@@ -277,7 +286,7 @@ execution record. Never leave a plant in the tree.
 | S26 | `registerTools` passes `getScopeRestricted` | `TestRegisteredToolSchemas/preserve_constraints` |
 | S28 | `getEnum` appends `all` without the absent check | `TestConfiguredAllNamespace/enum_once` |
 | S29 | `ValidateDomainName` uses `strings.EqualFold` | `TestSaveRejectsReservedNamespace/case_variant_allowed` |
-| S30 | delete the `SaveBatch` guard only | `TestImportRejectsReservedNamespace` |
+| S30 | delete the `SaveBatch` guard only (after D1: the guard in `validateBatchEntries`) | `TestImportRejectsReservedNamespace` |
 | S32 | `RegisterSafeToolsInternal` passes `getScopeRestricted` | `TestGetNamespaceEnumPerEndpoint/internal` |
 
 ## Verification
@@ -382,4 +391,316 @@ Rollout, and Rollback. Steps 10–13 are now 9–12.
 
 ## Execution record
 
-Nothing has run. This file is the proposal only.
+### Phase 1, pass 1, 2026-12-25
+
+The owner approved this plan on 2026-12-25 ("Approve and build
+(Recommended)"). Pass 1 stopped in Step 12 on a pre-add finding (deviation
+D1 below). Nothing is staged or committed. The Linux, Windows, race, and
+full-suite gates were not run, because the stop came first.
+
+**Step 1, re-ground.** HEAD is `42626f3`. `git diff --stat 7e7bfb1 42626f3`
+lists only `docs/README.md` and the two 0016 records, so no cited code moved.
+Every Grounding Reference row was re-read at HEAD and its fact holds. That
+includes go-sdk v1.6.1 `mcp/server.go:320–327` (`applySchema`, then
+`validating "arguments"`) and `345–353` (a handler Go error becomes an
+`IsError` result), and mcplib v1.4.1 `hardened.go:101` and
+`schema/schema.go:57–64`. No cite changed.
+
+**Step 2, tests first.** The tests that use only HEAD identifiers were written
+and run against the unchanged code with
+`go test -count=1 ./internal/server/ -run '<the 19 names>' -v` (exit 1).
+
+* Red for the row's reason (15 test functions):
+  * Wire tests on stdio fail on the SDK enum: `TestGetMemoriesByKey`,
+    `TestGetBatchMemories`, `TestGetAttributesMemories`, `TestGetAllByKey`,
+    `TestGetAllByKeys`, `TestGetAllByAttributes`,
+    `TestGetAllResultCarriesDomain`, and `TestGetAllSkipsDeletedRecords`.
+    Each failure reads `validating "arguments": … validating
+    /properties/namespace: enum: memories does not equal any of: [sessions …]`,
+    or the same with `all`.
+  * `TestGetNamespaceEnumPerEndpoint/stdio` and `/internal` fail with
+    `stdio get enum = [sessions standards projects server_status
+    dialectic_history documents modernizer_verdicts modernizer_trust
+    madr_state], want [… memories all]`.
+  * Handler tests fail on today's rejections. `TestGetAllRejectsEmptyQuery`
+    gets `invalid namespace for attribute retrieval: all` (the `tags: [""]`
+    case included). `TestGetBatchOverLimitIncludesAll` gets
+    `invalid namespace for batch retrieval: all` and `batch retrieval requires
+    a non-memories namespace`. `TestGetAllIncludesDynamicNamespace` and
+    `TestGetAllMissShapes` (`single_miss`, `batch_miss`, `attribute_miss`,
+    and `cancel`) get the invalid-namespace error too.
+  * `TestWriteToolsRejectAllNamespace`: all four writes succeed. Three records
+    are stored under `all`, and `upd-1` is renamed.
+* A fixture failure, fixed before Step 3: `TestGetAllSkipsDeletedRecords`
+  first failed in `store.Delete`, which refuses non-memories keys (`key
+  "del-1" belongs to the standards domain`). Its seeds moved to `memories`. On
+  the rerun it failed for the row's reason.
+* Green at HEAD by design (see D2): `TestGetAllRequiresSelector` (S9),
+  `TestGetRejectsKeyAndKeys` (S10), `TestGetNamedNamespaceWrongDomain` (S17),
+  `TestGetRejectsUnknownNamespace` (S11), `TestGetRequiresNamespace` (S18),
+  `TestGetNamespaceEnumPerEndpoint/mcp`, and `TestGetAllMissShapes/bad_input`.
+
+**Steps 3, 5, 6, new identifiers.** Each test was written before its code, and
+its red state is the compile failure:
+
+* Step 3: `go test ./internal/memory/ -run 'TestSaveRejectsReservedNamespace|TestImportRejectsReservedNamespace'`
+  failed with `undefined: ReservedNamespaceAll` and `undefined:
+  ErrReservedNamespace` (exit 1). After `reserved.go` and the guards in
+  `Save`, `SaveBatch`, and `ProcessPath`, both tests and all five subtests
+  pass (exit 0).
+* Steps 5 and 6: `TestSafeGetRejectsMemories`, `TestGetAllAttributeCancel`,
+  and `TestConfiguredAllNamespace` failed to build with `undefined:
+  errRestrictedMemories`, `fx.rs.handleUniversalGetScoped undefined`,
+  `undefined: fanOutAttributeScan`, and `fx.rs.fanOutDomains undefined`
+  (exit 1).
+
+**Steps 4 to 8, code.** Built as written, with one difference in form:
+`getAllByKey` returns `*mcp.CallToolResult`, and the caller adds `nil, nil`,
+because its other two results would always be nil (`unparam`). Then
+`go test -count=1 ./internal/server/ -run 'TestGet|TestSafeGet|TestConfiguredAll|TestWriteTools' -v`
+passes all 22 server test functions (exit 0).
+
+**Step 9, amended tests.** Before the amendment, the server package failed in
+`TestHandleUniversal_BatchGet` (`handlers_universal_test.go:161: expected
+error for memories namespace in batch get`) and in
+`TestHandleUniversal_AttributeGet`. The second failure is the nil-pointer
+panic that Step 9 predicted for a nil `Query`. The amendments are as Step 9
+states, and no other existing test changed. Then
+`go test -count=1 ./internal/server/ ./internal/memory/ ./cmd/mcp-server-recall/`
+passes in all three packages (exit 0).
+
+**Test notes.** Three tests go slightly past the Tests table, and none drops
+an assertion:
+
+* `TestGetAllResultCarriesDomain` has a `key` subtest beside `keys` and
+  `query`. The S22 plant drops `domain` from `getAllByKey`'s data, so only the
+  single-key path can catch it.
+* `TestGetAllRequiresSelector` adds a third case: a top-level `session_id` of
+  `""`.
+* `TestGetAllAttributeCancel/between_domains` also asserts that exactly one
+  scan ran.
+
+The new test function count is 24: 22 in `internal/server`, 2 in
+`internal/memory`.
+
+**Step 10, docs.** The S34 text is in `mcp-tools.md`: the endpoint note, the
+memories Get cell, the `get` section, and an `all` example. `configuration.md`
+has the `authorizednamespaces` row. `operations-and-security.md` has the
+`/mcp` bullet and the write-boundary rule, which is added after the 0006 list
+with its own lead sentence, so the "Two constraints are new in this release"
+sentence stays true. `make check-records` exits 0 and `make markdownlint`
+exits 0.
+
+**Step 11, plants.** Run with go-shared `scripts/plant.py` (`6597b8c`), which
+makes a scratch clone per plant, through `run-heavy` on macOS. The plants
+file has 30 entries for the 29 plants: S13's plant runs once per subtest. Each
+entry's `test` list names every 0016 test, so a plant's collateral failures
+in other 0016 tests do not fail the judgement. Its `want` is a text that only
+the named test prints, which pins the named test to the row's reason.
+
+The first run caught 28 of 30 (exit 1). Two entries were wrong in the plants
+file, not in the code:
+
+* The S11 plant also failed the existing `TestHandleGetSessions`
+  (`server_extra_test.go:81`), whose unknown domain `secret` the plant now
+  authorizes. That test was added to the entry's list.
+* The S16 handler plant's anchor matched twice, because
+  `executeAttributeGetScoped` has the same check before its own `selectAll`.
+  The anchor was widened to the dispatcher's.
+
+Each corrected entry was rerun alone with `--only`, and each was caught
+(exit 0). The CAUGHT lines:
+
+| Row | Plant | Caught by (first failure line) |
+|---|---|---|
+| S1 | `getEnum` full skips `all` | named test failed with `stdio get enum =`; first line `S5 all key std-k: … enum: all does not equal any of` |
+| S2 | memories key to `handleGetSessions` | `S2 memories key: want the record's content, got IsError=true Error: namespace 'memories' is not supported by session handlers` |
+| S3 | batch memories rejection restored | `S3 memories batch: unexpected IsError: batch retrieval requires a non-memories namespace` |
+| S4 | attribute memories through `namespaceToDomain` | `S4 tag: unexpected IsError: invalid namespace for attribute retrieval: memories` |
+| S5 | `all` key to `handleGetStandard` | `S5 all key mem-k: unexpected IsError: Key 'mem-k' is not a standards record (domain: memories)` |
+| S6 | `all` batch filtered to standards | `S6 all keys entries = [s1], want [m1 s1 x1]` |
+| S7 | fan-out from `AllDomains[1:]` | `S7 all query entries = [fan-ses fan-std], want [fan-mem fan-ses fan-std]` |
+| S8 | no empty-query check | `S8 empty_session_id: want the no-filter error, got err=<nil>` |
+| S9 | `all` in the session exception | `S9 top_level_empty_id: want the strictly-required error, got <nil>` |
+| S10 | no mutual exclusion | `S10 all: want the mutual-exclusion error, got <nil>` |
+| S11 | unknown namespace maps to itself | rerun: named test failed with `S11 handler`; first line `TestNamespaceToDomain: expected  for namespace invalid, got invalid` |
+| S12 | `all` batch loops `store.Get` | named test failed with `S12 all: want an IsError batch-limit result`; first line `S6 all keys with an empty key: want IsError` |
+| S13 | no per-domain `ctx.Err()` (twice) | `S13 cancel between domains: … got err=<nil> found=map[only-mem:…] (scans 11)`; the second entry's `want` `S13 pre-cancelled all query` was also found |
+| S14 | fan-out `AllDomains` only | `S14 all query over a dynamic namespace: entries = [], want [dyn-1]` |
+| S16 | `RegisterSafeTools` full | `mcp get enum = [… memories all], want [… madr_state]`, with `S16 /mcp get enum` found |
+| S16 | no restricted memories check | rerun: `S16 handler_key: want errRestrictedMemories and no result, got err=<nil>` |
+| S17 | standards key to `getAllByKey` | `S17 standards: want an IsError result, got … Record 'mem-secret' retrieved from namespace 'memories'.` |
+| S18 | `namespace` `omitempty` | `S18 get required = [] (present true), want [namespace]` |
+| S19 | single miss is success | named test failed with `S19 single-key miss`; first line `S5 all missing key: want IsError, got {"data":{"found":0}}` |
+| S21 | no `Save` guard | named test failed with `S21 Save to all`; first line `S28 save_to_recall to a configured all: want the reservation error` |
+| S21, S31 | no `ProcessPath` guard | named test failed with `S31 ProcessPath directory to all`; first line `S21 ingest_files: … generated 0 memory clips` |
+| S21 | no `update_in_recall` guard | `S21 update_in_recall: want an IsError result naming the reservation, got … Successfully updated record "upd-1"` |
+| S22 | no `domain` in key data | named test failed with `S22 key`; first line `S5 all key mem-k: data = map[key:mem-k record:…]` |
+| S23 | store error gives an empty record | named test failed with `S23 deleted key`; first line `S5 all missing key: want IsError` |
+| S26 | stdio registers restricted | named test failed with `get namespace enum =`; first line `S2 memories key: … enum: memories does not equal any of` |
+| S28 | `all` appended without the absent check | `S28 get enum with all configured = [… madr_state all memories all]` |
+| S29 | `strings.EqualFold` | `S29 Save to All: namespace "all" is reserved as the get selector for every namespace` |
+| S30 | no `SaveBatch` guard | named test failed with `S30 import`; first line `S21 import_records: want an IsError result naming the reservation` |
+| S32 | internal registers restricted | `internal get enum = [… madr_state], want [… memories all]` |
+
+Result: 29 of 29 plants caught. The first line is `plant.py`'s judgement
+line, which is the first failure among the listed tests. Where it is another
+test's line, the row's named test also failed with the `want` text quoted.
+
+**Step 12, pre-add.** `gofmt -l cmd internal` prints nothing (exit 0). The
+first `python3 scripts/go_precheck.py <the 10 changed .go files>` run exited 1
+on golint: `context.Context should be the first parameter of a function`, for
+two new test helpers. The fix puts `ctx` first. The second run exited 1 on
+golangci-lint:
+
+```text
+internal/memory/badger.go:2475:1: cognitive complexity 52 of func `(*MemoryStore).SaveBatch` is high (> 50) (gocognit)
+```
+
+In a scratch clone at `42626f3`,
+`golangci-lint run -c .golangci.yml --enable-only gocognit ./internal/memory/`
+exits 0. So `SaveBatch` was at most 50 at HEAD, and Step 3's `if` inside the
+validate-all loop adds 2.
+
+**D1 (2026-12-25), open: Step 3's `SaveBatch` edit fails the pre-add gate.**
+This is a stop under "Plan deviations". The resolutions, recommended first:
+
+1. Move `SaveBatch`'s validate-all loop, unchanged plus the reservation check,
+   into a helper in `badger.go`, such as `validateBatchEntries(entries
+   []BatchEntry) error`, which `SaveBatch` calls before taking the lock. The
+   behavior and the error text are identical, and the S30 plant's anchor
+   moves into the helper. Cost: one helper and a Step 3 wording change.
+2. Make `ValidateIndexable` call `ValidateDomainName`, and drop the separate
+   `SaveBatch` check. Its only production callers are `Save` (`badger.go:859`)
+   and `SaveBatch` (`badger.go:2494`). Cost: 0006's encodability check gains
+   an unrelated meaning, `Save` checks the name twice, and the S21 and S30
+   plants' anchors change.
+3. Add `//nolint:gocognit` with a reason to `SaveBatch`, as `Save` and
+   `ProcessPath` already carry. Cost: the lint bound is loosened for one more
+   function, against "do not loosen".
+
+If nothing is done, the phase cannot pass pre-add, so it cannot be committed.
+
+*D1 resolved (2026-12-25).* The owner chose "Extract the validation loop
+(Recommended)", option 1. Step 3 is reworded (its original `SaveBatch`
+sentence is struck through), the Scope row for `badger.go` names the helper,
+and the S30 plant's anchor moves into the helper. No file is added to the
+phase's scope. The MADR is unchanged: no decision or asserted fact moves.
+
+**D2 (2026-12-25), for the owner's acknowledgement: Step 2's "a test that
+passes is fixed".** Rows S9, S10, S11, S17, and S18 decide that today's
+behavior stays. Their tests pass at HEAD, and no correct edit makes them red
+there. This pass takes each test's red state from its plant in Step 11, not
+from HEAD.
+
+*D2 resolved (2026-12-25).* The owner chose "Accept, recorded in the PLAN
+(Recommended)". Step 2 and the five rows of the Tests table carry the note.
+Each row's red evidence, from Step 11:
+
+| Row | Test (green at HEAD) | Plant | Caught (named test's failure) |
+|---|---|---|---|
+| S9 | `TestGetAllRequiresSelector` | `all` in the session no-selector exception | `S9 top_level_empty_id: want the strictly-required error, got <nil>` |
+| S10 | `TestGetRejectsKeyAndKeys` | no mutual exclusion | `S10 all: want the mutual-exclusion error, got <nil>` |
+| S11 | `TestGetRejectsUnknownNamespace` | unknown namespace maps to itself | `S11 handler` (rerun with `--only`) |
+| S17 | `TestGetNamedNamespaceWrongDomain` | standards key to `getAllByKey` | `S17 standards: want an IsError result, got … Record 'mem-secret' retrieved from namespace 'memories'.` |
+| S18 | `TestGetRequiresNamespace` | `namespace` tagged `omitempty` | `S18 get required = [] (present true), want [namespace]` |
+
+**Gates.** Not run, because of the D1 stop: Linux vet, tidy, lint,
+and full suite; macOS and Windows `go-native`; and the Linux
+race run. Run so far: macOS touched packages (exit 0), `gofmt` (exit 0),
+check-records (exit 0), and markdownlint (exit 0).
+
+### Phase 1, pass 1 (continued), 2026-12-25
+
+Pass 1 resumed after the owner ruled D1 and D2 (resolutions above). The tree
+is still `42626f3` plus this phase's uncommitted work. Nothing is staged or
+committed.
+
+**D1, the extraction.** `SaveBatch`'s validate-all loop moved, unchanged, into
+`validateBatchEntries(entries []BatchEntry) error` in `badger.go`, just above
+`SaveBatch`. `SaveBatch` calls it after the size check and before
+`s.mu.Lock()`, and returns `0, nil, err`. The error texts are the same:
+`entry %q: %w` around `ErrReservedNamespace` or the `ValidateIndexable`
+error. The S30 plant's `old` text in the plants file is now the helper's
+`ValidateDomainName` block (`return fmt.Errorf(…)`), and it matches
+`badger.go` exactly once.
+
+**S21 and S30, re-run.**
+`go test -count=1 ./internal/memory/ ./internal/server/ -run 'TestSaveRejectsReservedNamespace|TestImportRejectsReservedNamespace|TestWriteToolsRejectAllNamespace|TestConfiguredAllNamespace' -v`
+exits 0, and every subtest passes. Each plant ran alone through `run-heavy`
+with `plant.py --only` (go-shared `6597b8c`), exit 0, `1 run, 1 caught`:
+
+| Plant | CAUGHT line |
+|---|---|
+| S30 no `SaveBatch` guard (now in `validateBatchEntries`) | `write_reserved_test.go:56: S21 import_records: want an IsError result naming the reservation`; `want` `S30 import` found |
+| S21 no `Save` guard | `registration_schema_test.go:266: S28 save_to_recall to a configured all: want the reservation error`; `want` `S21 Save to all` found |
+| S21, S31 no `ProcessPath` guard | `write_reserved_test.go:56: S21 ingest_files: want an IsError result naming the reservation`; `want` `S31 ProcessPath directory to all` found |
+| S21 no `update_in_recall` guard | `write_reserved_test.go:56: S21 update_in_recall: want an IsError result naming the reservation` |
+
+So 29 of 29 plants stay caught.
+
+**Step 12, gates.** Each exit code was captured before any filter. The suite
+runs add `-count=1`, so no cached result counts.
+
+| Gate | Command | Host | Exit |
+|---|---|---|---|
+| Pre-add | `python3 scripts/go_precheck.py <the 10 changed .go files>` (no output) | macOS | 0 |
+| Format | `gofmt -l cmd internal` (prints nothing) | macOS | 0 |
+| Tidy | `go mod tidy -diff` (prints nothing) | macOS | 0 |
+| Touched packages | `go test -count=1 ./internal/server/ ./internal/memory/ ./cmd/mcp-server-recall/` | macOS | 0 |
+| Records | `make check-records`, `make markdownlint` (after this entry) | macOS | 0, 0 |
+| `go-native` build | `run-heavy -- env CGO_ENABLED=0 go build ./...` | macOS arm64 | 0 |
+| `go-native` vet | `run-heavy -- env CGO_ENABLED=0 go vet ./...` | macOS arm64 | 0 |
+| `go-native` test | `run-heavy -- env CGO_ENABLED=0 go test -count=1 ./...`, nine packages `ok` | macOS arm64 | 0 |
+| Vet | `run-on-host --host <linux-host> --with-git -- go vet ./...` | Linux amd64 | 0 |
+| Tidy | `run-on-host --host <linux-host> --with-git -- go mod tidy -diff` (prints nothing) | Linux amd64 | 0 |
+| Lint | `run-on-host --host <linux-host> --with-git -- make lint`: `golangci-lint run -c .golangci.yml ./...`, `0 issues.`; that binary reports version 2.15.0 | Linux amd64 | 0 |
+| Full suite (CI `go`) | `run-on-host --host <linux-host> --with-git -- env CGO_ENABLED=0 go test -count=1 ./...`, nine packages `ok` | Linux amd64 | 0 |
+| Race | `run-on-host --host <linux-host> --with-git --race -- go test -race -count=1 ./internal/server/ ./internal/memory/`, both `ok` | Linux amd64 | 0 |
+| `go-native` build | `run-on-host --host <windows-host> --with-git -- env CGO_ENABLED=0 go build ./...` | Windows amd64 | 0 |
+| `go-native` vet | `run-on-host --host <windows-host> --with-git -- env CGO_ENABLED=0 go vet ./...` | Windows amd64 | 0 |
+| `go-native` test | `run-on-host --host <windows-host> --with-git -- env CGO_ENABLED=0 go test -count=1 ./...`, eight packages `ok`, `internal/lifecycle` has no test files there | Windows amd64 | 0 |
+
+Not run, by the Verification table's scope: CI's `Installer (POSIX)` and
+`Release build flags` steps (this phase changes neither `scripts/install.sh`
+nor the release flags), and the Linux arm64 `go-native` job (no such fleet
+host is named in Verification).
+
+**Exit criterion: met.** No blocker; each of the 24 new test functions and
+the four amended tests passes on macOS, Linux, and Windows; 29 of 29 plants
+were caught; every Verification gate exited 0 on its named host. The plan's
+status is now `implemented`. The phase commit still needs the owner's word.
+
+**Code review follow-up (2026-12-25).** The review approved the phase with
+one Minor finding. `TestSafeGetRejectsMemories/enum` asserts that the `/mcp`
+enum lists neither `memories` nor `all`. That holds only while the
+dynamic-namespace cache is empty. On a real install, `flushNamespaces`
+(`badger.go:399–405`) writes every namespace with live records into the cache,
+`memories` included. So the real `/mcp` enum lists `memories`, and only the
+handler refuses it. **S16's guard is the handler, because the enum is
+data-driven.** The `enum` subtest pins only the static registration.
+
+Added the subtest `TestSafeGetRejectsMemories/dynamic_memories`, which uses
+the fixture's temp config dir, never the real one. It writes `memories` into
+the dynamic cache, seeds a tagged memories record, and connects a `/mcp`
+session through `RegisterSafeTools`. First it asserts that the enum now lists
+`memories`, the review's premise; that assertion passes. Then `get` with key,
+keys, and query each returns `IsError` with the `errRestrictedMemories` text
+and no record content. `go test -count=1 ./internal/server/ -run
+TestSafeGetRejectsMemories -v` passes all 10 subtests (exit 0).
+
+The plant deletes the dispatcher's restricted-`memories` check. It is the
+same edit as the S16 handler plant, as entry
+`S16-dynamic-memories-no-handler-refusal`, with `want` set to
+`S16 dynamic_memories key`. Run through `run-heavy` with `plant.py --only`
+(exit 0, `1 run, 1 caught`):
+`CAUGHT … registration_schema_test.go:220: S16 handler_key: want errRestrictedMemories and no result, got err=<nil>`.
+`plant.py` counts it caught only when the `want` text appears in the
+failures, so the new `key` subtest failed too. Only the key path can catch
+this plant: with the dispatcher check gone, the keys and query paths are
+still refused by the checks in `executeBatchGetScoped` and
+`executeAttributeGetScoped`. Plants: 30 of 30 caught.
+
+Re-run after the addition: `go test -count=1 ./internal/server/` (exit 0), the
+pre-add wrapper over the 10 changed `.go` files (exit 0), `make
+check-records` (exit 0), and `make markdownlint` (exit 0).

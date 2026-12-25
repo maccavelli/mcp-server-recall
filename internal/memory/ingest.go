@@ -409,6 +409,11 @@ func (s *MemoryStore) clipYaml(path string, src string, hash string, domain stri
 //
 //nolint:gocognit // ProcessPath coordinates producer, worker pool, and batch persistence.
 func (s *MemoryStore) ProcessPath(ctx context.Context, rootPath string, domain string) (int, error) {
+	// Directory mode logs SaveBatch errors and reports success, so the reserved
+	// name is refused here, before any file is read (0016-MADR S31).
+	if err := ValidateDomainName(domain); err != nil {
+		return 0, err
+	}
 	info, err := os.Stat(rootPath)
 	if err != nil {
 		return 0, err

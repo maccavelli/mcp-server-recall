@@ -79,6 +79,8 @@ useful local boundary, but:
 - any process running as a local user that can reach the port may call exposed
   tools;
 - `/mcp` includes a write tool by default;
+- `get` on `/mcp` refuses `memories`, while `get` on `/mcp/internal` reads
+  memories and every other namespace;
 - `get_internal_logs` is exposed on both endpoints regardless of safe-tool YAML.
 
 The [MCP transport specification](https://modelcontextprotocol.io/specification/draft/basic/transports)
@@ -223,6 +225,13 @@ Two constraints are new in this release and can reject a record on import:
 - Categories and tags containing `:` now round-trip intact. Under the previous
   schema a category such as `team:platform` was silently truncated to `team`,
   so a re-import may surface categories that previously appeared merged.
+
+A later release adds one more write-boundary rule
+([MADR 0016](../decisions/0016-MADR-get-queries-all-namespaces.md)):
+
+- The domain `all` is reserved as `get`'s every-namespace selector. Every write
+  path refuses it, import included: an import line with domain `all` fails its
+  100-line batch, after earlier batches were stored.
 
 ## Purging a datastore
 

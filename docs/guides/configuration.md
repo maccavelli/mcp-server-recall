@@ -87,7 +87,7 @@ Do not reuse the example encryption key. Generate one with
 | `dedupthreshold` | `0.8` | Jaccard word-set threshold for inline deduplication of new, same-category memory records. This is not cosine similarity. |
 | `defaultpurgedays` | `30` | Default for `prune_records`/vacuum and telemetry horizons. The CLI `prune` command separately hard-codes 30 when days are omitted. |
 | `default_pagination` | `100` | Default search/list page size for most handlers. Session lists use 50. |
-| `authorizednamespaces` | built-in list | Allows structured dynamic domains and contributes values to generated MCP schemas. |
+| `authorizednamespaces` | built-in list | Allows structured dynamic domains and contributes values to generated MCP schemas. The name `all` is reserved as `get`'s every-namespace selector: listing it is allowed, but every write that names it is refused. |
 | `namespaceschemas` | none | Defines required key names for `save_to_recall` state payloads. Current validation checks for substrings in `state_data`; it does not parse JSON structurally. |
 | `safetools` | four tools | Tool subset on `/mcp`; `get_internal_logs` is registered independently. |
 | `safetools_internal` | 13 tools | Tool subset on `/mcp/internal`; `get_internal_logs` is registered independently. |
