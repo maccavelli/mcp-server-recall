@@ -407,3 +407,12 @@ line citations were read in this tree at `7e7bfb1` on 2026-12-24 and again on
 2026-12-25. The SDK behavior is read from the go-sdk v1.6.1 and mcplib v1.4.1
 module sources pinned in `go.mod`, not from a live probe. The owner's
 rulings of 2026-12-25 are quoted by their answer labels in the state table.
+
+*(Note, 2026-12-25; 0018 accepted the same day, not yet built.)* A record,
+[0018-MADR-serve-http-endpoints-on-api.md](0018-MADR-serve-http-endpoints-on-api.md),
+would rename `/mcp` to `/api` and `/mcp/internal` to `/api/internal` (no
+alias), fold S16's restriction into a switch, `apiallowmemories` (default
+`false`), that also covers `search`, `list`, `update_in_recall` and
+`ingest_files` on `/api`, and so close S33. S32 would hold. Until 0018 is
+built, every row above stands as written; its plan replaces this note with the
+final one.

@@ -47,6 +47,8 @@ This tree holds three kinds of document:
 | 0015 | PLAN | [Implement: Make the pre-add wrapper run golangci-lint](decisions/0015-PLAN-pre-add-wrapper-runs-golangci-lint.md) | implemented |
 | 0016 | MADR | [Let get query every namespace, including memories](decisions/0016-MADR-get-queries-all-namespaces.md) | accepted |
 | 0016 | PLAN | [Implement: Let get query every namespace, including memories](decisions/0016-PLAN-get-queries-all-namespaces.md) | implemented 2026-12-25 |
+| 0018 | MADR | [Serve the HTTP endpoints on /api and /api/internal, with a memories switch](decisions/0018-MADR-serve-http-endpoints-on-api.md) | accepted 2026-12-25 (owner ruled cut-over, rename, switch default off; A3, A9, A11, A12, A15, A24, A33 ruled; no row open) |
+| 0018 | PLAN | [Implement: Serve the HTTP endpoints on /api and /api/internal, with a memories switch](decisions/0018-PLAN-serve-http-endpoints-on-api.md) | proposed |
 
 ## I want to…
 
