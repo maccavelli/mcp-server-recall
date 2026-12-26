@@ -31,15 +31,15 @@ var importCmd = &cobra.Command{
 			return fmt.Errorf("failed to resolve absolute path: %w", err)
 		}
 
-		url := config.ResolveRecallURL() + "/internal"
-		fmt.Fprintf(os.Stderr, "Connecting to local recall server at %s...\n", url)
+		endpoint := config.ResolveRecallURL() + "/internal"
+		fmt.Fprintf(os.Stderr, "Connecting to local recall server at %s...\n", endpoint)
 
-		mcpClient := mcplib.NewRecallClient(url, "recall-cli")
+		mcpClient := mcplib.NewRecallClient(endpoint, "recall-cli")
 		defer mcpClient.Close()
 		go mcpClient.Start(ctx)
 
 		if err := mcplib.WaitForRecallServer(ctx, mcpClient, 10*time.Second); err != nil {
-			return fmt.Errorf("failed to connect to recall server after 10s — is the server running? (%w)", err)
+			return withStaleURLHint(fmt.Errorf("failed to connect to recall server after 10s — is the server running? (%w)", err))
 		}
 
 		fmt.Fprintf(os.Stderr, "Connected. Importing database from %s\n", absPath)

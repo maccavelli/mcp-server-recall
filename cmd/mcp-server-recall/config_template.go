@@ -24,14 +24,14 @@ encryptionkey: %q
 exportdir: ""
 # Internal codename mapping for the storage schema
 name: recall
-# A curated whitelist of MCP tools this server is permitted to expose externally
+# The tools served on the HTTP endpoint /api (get_internal_logs is always served)
 safetools:
     - save_to_recall
     - search
     - get
     - list
-# A full administrative footprint of tools exposed ONLY to the internal localhost CLI
-safetools_internal:
+# The tools served on /api/internal, the local administrative endpoint the CLI uses
+safeToolsInternal:
     - recall
     - export_records
     - import_records
@@ -45,6 +45,8 @@ safetools_internal:
     - reload_cache
     - get_internal_logs
     - get_metrics
+# Allow the memories namespace on /api (stdio and /api/internal always allow it)
+apiallowmemories: false
 # A curated list of baseline structured namespaces strictly authorized for dynamic routing.
 # Note: The 'memories' namespace is reserved by core infrastructure and does not need to be listed here.
 authorizednamespaces:

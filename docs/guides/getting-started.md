@@ -87,8 +87,8 @@ subcommand is clearer in process managers and client configuration.
 The service starts:
 
 - the stdio MCP transport;
-- `http://127.0.0.1:47669/mcp`;
-- `http://127.0.0.1:47669/mcp/internal`;
+- `http://127.0.0.1:47669/api`;
+- `http://127.0.0.1:47669/api/internal`;
 - a UDP telemetry listener on the first available port from 49156–49160.
 
 Set `MCP_ENDPOINT_API_PORT` before starting the server to change the HTTP port.
@@ -114,7 +114,7 @@ mcp-server-recall prune sessions 36500
 ```
 
 The command should report that it connected to
-`http://localhost:47669/mcp/internal`. It may prune zero records.
+`http://localhost:47669/api/internal`. It may prune zero records.
 
 ## 5. Try the core workflows
 

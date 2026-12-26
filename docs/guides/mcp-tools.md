@@ -6,7 +6,7 @@ rejection, so use the exact field names below.
 
 ## Endpoint exposure
 
-| Tool | stdio | `/mcp` default | `/mcp/internal` default |
+| Tool | stdio | `/api` default | `/api/internal` default |
 |---|---:|---:|---:|
 | `remember` | Yes | No | No |
 | `recall` | Yes | No | Yes |
@@ -15,7 +15,7 @@ rejection, so use the exact field names below.
 | `forget` | Yes | No | Yes |
 | `reload_cache` | Yes | No | Yes |
 | `get_internal_logs` | Yes | Yes | Yes |
-| `prune_records` | Yes | No | Yes |
+| `prune_records` | Yes | Never | Yes |
 | `export_records` | Yes | No | Yes |
 | `import_records` | Yes | No | Yes |
 | `ingest_files` | Yes | No | No |
@@ -26,15 +26,32 @@ rejection, so use the exact field names below.
 | `update_in_recall` | Yes | No | No |
 
 `get_internal_logs` is registered independently of both safe-tool lists, so it
-appears on both HTTP endpoints even if omitted from YAML. The default `/mcp`
+appears on both HTTP endpoints even if omitted from YAML. The default `/api`
 set is restricted but not read-only because it includes `save_to_recall`.
+`prune_records` is never served on `/api`, even when `safetools` lists it and
+whatever `apiallowmemories` says; listing it logs one warning. Use stdio or
+`/api/internal` for it.
 
-`get` is on all three endpoints, in two variants. On `/mcp` it keeps the
-authorized-namespace enum and refuses `memories`. On stdio and `/mcp/internal`
-it also accepts `memories` and the every-namespace selector `all` (see
-[`get`](#get)).
+`apiallowmemories` (default `false`) decides whether `/api` serves the
+`memories` namespace. While it is `false`, `get`, `search`, `list`,
+`update_in_recall` and `ingest_files` refuse `memories` on `/api` (`list` also
+refuses `categories`, `ingest_files` an empty namespace, and
+`update_in_recall` a key or a `new_key` that names a memories record), their
+`/api` enums omit it, and `recall`, `remember`, `forget`, `export_records` and
+`import_records` refuse every call even when `safetools` lists them. While it
+is `true`, `/api` treats memories as stdio does. stdio and `/api/internal`
+ignore the switch.
 
-Restart the server after changing `safetools` or `safetools_internal`.
+`get` is on all three endpoints, in two variants. On `/api` with the switch
+`false` it keeps the authorized-namespace enum and refuses `memories`. On stdio,
+`/api/internal`, and `/api` with the switch `true`, it also accepts `memories`
+and the every-namespace selector `all` (see [`get`](#get)).
+
+A change to `safetools`, `safeToolsInternal` or `apiallowmemories` applies to
+the next HTTP session; open sessions keep their tool list and schemas. Turning
+`apiallowmemories` off also applies to the next call in open sessions, because
+every `/api` tool that can reach memories reads it per call and
+`prune_records` is never on `/api`.
 
 ## Storage namespaces
 
@@ -59,7 +76,7 @@ universal-tool dispatch is operation-specific:
 
 | Namespace | Save | Get | Search | List | Delete |
 |---|---:|---:|---:|---:|---:|
-| `memories` | `remember` | `recall`, or `get` on stdio and `/mcp/internal` | Yes | Yes | `forget` |
+| `memories` | `remember` | `recall`, or `get` on stdio, `/api/internal`, and `/api` when `apiallowmemories` is true | Yes | Yes | `forget` |
 | `standards` | Yes | Yes | Yes | Yes | Yes |
 | `projects` | Yes | Yes | Yes | Yes | Yes |
 | `sessions` | Yes | Yes | Yes | Yes | Yes |
@@ -159,7 +176,8 @@ schema but is not persisted in the current record model.
 `namespace` is required. Give an exact `key`, batch `keys`, or an attribute
 `query`; `key` and `keys` are mutually exclusive.
 
-On stdio and `/mcp/internal`, `namespace` also accepts:
+On stdio, `/api/internal`, and `/api` while `apiallowmemories` is `true`,
+`namespace` also accepts:
 
 - `memories`: a `key` reads one memory as `recall` does, `keys` returns only
   memories records, and a `query` scans the memories domain (an empty `query`
@@ -172,8 +190,9 @@ On stdio and `/mcp/internal`, `namespace` also accepts:
   or `category`, and an empty one is refused. There is no result limit, so a
   broad filter returns every match in one response.
 
-On `/mcp`, `get` keeps the authorized-namespace enum, refuses `memories` on
-every path, and does not treat `all` as a selector.
+On `/api` while `apiallowmemories` is `false`, `get` keeps the
+authorized-namespace enum, refuses `memories` on every path, and does not
+treat `all` as a selector.
 
 Every returned record carries its `domain`. A single-key miss is a tool error;
 a batch lists misses under `missing`; a query that matches nothing returns
@@ -190,7 +209,8 @@ a batch lists misses under `missing`; a query that matches nothing returns
 }
 ```
 
-Every namespace at once (stdio and `/mcp/internal`):
+Every namespace at once (stdio, `/api/internal`, and `/api` when
+`apiallowmemories` is `true`):
 
 ```json
 {"namespace": "all", "query": {"tags": ["domain:payments"]}}

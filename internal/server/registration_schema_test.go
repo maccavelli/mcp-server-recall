@@ -171,7 +171,7 @@ func TestGetNamespaceEnumPerEndpoint(t *testing.T) {
 		{"internal", func(t *testing.T) map[string]map[string]any {
 			return clientToolSchemas(fx.ctx, t, connectEndpoint(t, fx, fx.rs.RegisterSafeToolsInternal))
 		}, full},
-		{"mcp", func(t *testing.T) map[string]map[string]any {
+		{"api", func(t *testing.T) map[string]map[string]any {
 			return clientToolSchemas(fx.ctx, t, connectEndpoint(t, fx, fx.rs.RegisterSafeTools))
 		}, authorized},
 	}
@@ -188,7 +188,8 @@ func TestGetNamespaceEnumPerEndpoint(t *testing.T) {
 	}
 }
 
-// S16: get on /mcp keeps the authorized enum and refuses memories on every path.
+// S16, now 0018's switch-false state (A27): get on /api keeps the authorized
+// enum and refuses memories on every path.
 func TestSafeGetRejectsMemories(t *testing.T) {
 	fx := newSchemaFixture(t)
 	safe := connectEndpoint(t, fx, fx.rs.RegisterSafeTools)
@@ -196,7 +197,7 @@ func TestSafeGetRejectsMemories(t *testing.T) {
 	t.Run("enum", func(t *testing.T) {
 		got := enumStrings(t, clientToolSchemas(fx.ctx, t, safe)["get"])
 		if slices.Contains(got, nsMemories) || slices.Contains(got, "all") {
-			t.Errorf("S16 /mcp get enum = %v, want neither memories nor all", got)
+			t.Errorf("S16 /api get enum = %v, want neither memories nor all", got)
 		}
 	})
 	t.Run("wire_memories", func(t *testing.T) {
@@ -205,7 +206,7 @@ func TestSafeGetRejectsMemories(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !res.IsError {
-			t.Errorf("S16 /mcp get memories: want IsError, got %s", callContentText(res))
+			t.Errorf("S16 /api get memories: want IsError, got %s", callContentText(res))
 		}
 	})
 	restricted := map[string]UniversalGetInput{
@@ -215,7 +216,7 @@ func TestSafeGetRejectsMemories(t *testing.T) {
 	}
 	for name, in := range restricted {
 		t.Run(name, func(t *testing.T) {
-			res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, in, getScopeRestricted)
+			res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, in, scopePublic)
 			if !errors.Is(err, errRestrictedMemories) || res != nil {
 				t.Errorf("S16 %s: want errRestrictedMemories and no result, got err=%v res=%v", name, err, res)
 			}
@@ -225,47 +226,159 @@ func TestSafeGetRejectsMemories(t *testing.T) {
 		if _, err := fx.store.Save(fx.ctx, "t", "mem-hidden", "content-mem-hidden", "c", nil, memory.DomainMemories, 0); err != nil {
 			t.Fatal(err)
 		}
-		res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, UniversalGetInput{Namespace: "all", Key: "mem-hidden"}, getScopeRestricted)
+		res, _, err := fx.rs.handleUniversalGetScoped(fx.ctx, nil, UniversalGetInput{Namespace: "all", Key: "mem-hidden"}, scopePublic)
 		if err == nil || !strings.Contains(err.Error(), "invalid namespace") || res != nil {
 			t.Errorf("S16 restricted all: want the invalid-namespace error and no record, got err=%v res=%v", err, res)
 		}
 	})
-	t.Run("dynamic_memories", testSafeGetDynamicMemories)
 }
 
-// testSafeGetDynamicMemories is S16 on a real install: the dynamic-namespace
-// cache lists memories once a memories record exists, so the /mcp enum is
-// data-driven and advertises memories. The handler is the guard: key, keys,
-// and query calls on /mcp are still refused, and no record content leaks.
-func testSafeGetDynamicMemories(t *testing.T) {
+// fifteenTools are the tools registerAll gates on an endpoint's list.
+var fifteenTools = []string{
+	"remember", "recall", "get_metrics", "save_to_recall", "forget",
+	"reload_cache", "prune_records", "export_records", "import_records",
+	"ingest_files", "search", "list", "get", "delete", "update_in_recall",
+}
+
+// safeToolsYAML is a recall.yaml whose safetools list is exactly names.
+func safeToolsYAML(names ...string) string {
+	if len(names) == 0 {
+		return "safetools: []\n"
+	}
+	return "safetools:\n  - " + strings.Join(names, "\n  - ") + "\n"
+}
+
+// A10: every registerAll tool named in safeTools is served on /api, except
+// prune_records, which /api never serves (A39, owner ruling R1).
+func TestSafeToolsServesEveryTool(t *testing.T) {
 	fx := newSchemaFixture(t)
-	writeDynamicNamespaces(t, fx, nsMemories)
-	if _, err := fx.store.Save(fx.ctx, "t", "mem-dyn", "content-mem-dyn", "c", []string{"dyn-tag"}, memory.DomainMemories, 0); err != nil {
-		t.Fatal(err)
+	setConfig(t, fx, safeToolsYAML(fifteenTools...))
+	got := toolNames(fx.ctx, t, publicSession(t, fx))
+	for _, name := range fifteenTools {
+		if name == "prune_records" {
+			continue
+		}
+		if !slices.Contains(got, name) {
+			t.Errorf("A10 /api with all fifteen listed: %s missing from tools/list %v", name, got)
+		}
 	}
-	safe := connectEndpoint(t, fx, fx.rs.RegisterSafeTools)
-	if got := enumStrings(t, clientToolSchemas(fx.ctx, t, safe)["get"]); !slices.Contains(got, nsMemories) {
-		t.Fatalf("S16 dynamic memories: /mcp get enum = %v, want memories from the dynamic cache", got)
+	if slices.Contains(got, "prune_records") {
+		t.Errorf("A10 /api with all fifteen listed: prune_records served, want it never on /api (A39): %v", got)
 	}
-	calls := []struct {
-		name string
-		args map[string]any
-	}{
-		{"key", map[string]any{"namespace": nsMemories, "key": "mem-dyn"}},
-		{"keys", map[string]any{"namespace": nsMemories, "keys": []string{"mem-dyn"}}},
-		{"query", map[string]any{"namespace": nsMemories, "query": map[string]any{"tags": []string{"dyn-tag"}}}},
-	}
-	for _, c := range calls {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := safe.CallTool(fx.ctx, &mcp.CallToolParams{Name: "get", Arguments: c.args})
-			if err != nil {
-				t.Fatal(err)
+}
+
+// A39: prune_records is never served on /api, whatever safeTools and the
+// switch say; naming it logs one Warn per process; /api/internal serves it.
+func TestPruneRecordsNeverOnAPI(t *testing.T) {
+	const never = "tool in safeTools is never served on /api"
+	// Each switch value gets its own fixture, so its own warnOnce state: the
+	// warning must appear for each value, once after two sessions.
+	var fx *schemaFixture
+	for _, allow := range []bool{false, true} {
+		logs := captureLogs(t)
+		fx = newSchemaFixture(t)
+		setConfig(t, fx, apiYAML(allow, "", "get", "prune_records"))
+		for range 2 {
+			if got := toolNames(fx.ctx, t, publicSession(t, fx)); slices.Contains(got, "prune_records") {
+				t.Errorf("A39 /api with prune_records listed, switch %t: tools = %v, want no prune_records", allow, got)
 			}
-			text := callContentText(res)
-			if !res.IsError || !strings.Contains(text, errRestrictedMemories.Error()) || strings.Contains(text, "content-mem-dyn") {
-				t.Errorf("S16 dynamic_memories %s: want IsError with errRestrictedMemories and no record, got IsError=%v %s", c.name, res.IsError, text)
+		}
+		if n := logs.countLines(never, "tool=prune_records", "endpoint=/api"); n != 1 {
+			t.Errorf("A39 never-served warning, switch %t, after two sessions: %d log lines, want 1\n%s", allow, n, logs.String())
+		}
+		if n := logs.countLines("unknown tool", "tool=prune_records"); n != 0 {
+			t.Errorf("A39 prune_records reported as unknown, switch %t: %d log lines, want 0", allow, n)
+		}
+	}
+	setConfig(t, fx, "safeToolsInternal:\n  - prune_records\n")
+	if got := toolNames(fx.ctx, t, connectEndpoint(t, fx, fx.rs.RegisterSafeToolsInternal)); !slices.Contains(got, "prune_records") {
+		t.Errorf("A39 /api/internal with prune_records listed: tools = %v, want prune_records", got)
+	}
+
+	quiet := captureLogs(t)
+	unlisted := newSchemaFixture(t)
+	setConfig(t, unlisted, apiYAML(false, "", "get"))
+	publicSession(t, unlisted)
+	if n := quiet.countLines(never); n != 0 {
+		t.Errorf("A39 prune_records not listed: %d never-served log lines, want 0", n)
+	}
+}
+
+// A11: get_internal_logs is served on every endpoint, outside the lists.
+func TestDiagnosticToolAlwaysServed(t *testing.T) {
+	cases := map[string]struct {
+		yaml     string
+		register func(*schemaFixture) func(*mcp.Server)
+	}{
+		"api_default_list": {"", func(fx *schemaFixture) func(*mcp.Server) { return fx.rs.RegisterSafeTools }},
+		"api_empty_list":   {safeToolsYAML(), func(fx *schemaFixture) func(*mcp.Server) { return fx.rs.RegisterSafeTools }},
+		"internal":         {"", func(fx *schemaFixture) func(*mcp.Server) { return fx.rs.RegisterSafeToolsInternal }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newSchemaFixture(t)
+			if tc.yaml != "" {
+				setConfig(t, fx, tc.yaml)
+			}
+			if got := toolNames(fx.ctx, t, connectEndpoint(t, fx, tc.register(fx))); !slices.Contains(got, "get_internal_logs") {
+				t.Errorf("A11 %s: get_internal_logs missing from tools/list %v", name, got)
 			}
 		})
+	}
+}
+
+// A12: an unknown name in a list logs one Warn per distinct name.
+func TestUnknownSafeToolWarnsOnce(t *testing.T) {
+	logs := captureLogs(t)
+	fx := newSchemaFixture(t)
+	setConfig(t, fx, safeToolsYAML("get", "get_internal_logs", "bogus_one"))
+	publicSession(t, fx)
+	publicSession(t, fx)
+	if n := logs.countLines("unknown tool in safeTools", "tool=bogus_one"); n != 1 {
+		t.Errorf("A12 bogus_one after two sessions: %d log lines, want 1", n)
+	}
+	setConfig(t, fx, safeToolsYAML("get", "bogus_one", "bogus_two"))
+	publicSession(t, fx)
+	if n := logs.countLines("unknown tool in safeTools", "tool=bogus_two"); n != 1 {
+		t.Errorf("A12 bogus_two: %d log lines, want 1", n)
+	}
+	if n := logs.countLines("unknown tool in safeTools", "tool=bogus_one"); n != 1 {
+		t.Errorf("A12 bogus_one after a third session: %d log lines, want 1", n)
+	}
+	for _, known := range []string{"get", "get_internal_logs"} {
+		if n := logs.countLines("unknown tool", "tool="+known+" "); n != 0 {
+			t.Errorf("A12 known name %s: %d unknown-tool log lines, want 0", known, n)
+		}
+	}
+	setConfig(t, fx, "safeToolsInternal:\n  - get\n  - bogus_internal\n")
+	connectEndpoint(t, fx, fx.rs.RegisterSafeToolsInternal)
+	connectEndpoint(t, fx, fx.rs.RegisterSafeToolsInternal)
+	if n := logs.countLines("unknown tool in safeToolsInternal", "tool=bogus_internal"); n != 1 {
+		t.Errorf("A12 bogus_internal after two internal sessions: %d log lines, want 1", n)
+	}
+}
+
+// A13: an empty safetools list serves none of the fifteen on /api.
+func TestSafeToolsEmptyList(t *testing.T) {
+	fx := newSchemaFixture(t)
+	setConfig(t, fx, safeToolsYAML())
+	if got := toolNames(fx.ctx, t, publicSession(t, fx)); !slices.Equal(got, []string{"get_internal_logs"}) {
+		t.Errorf("A13 safetools: []: /api tools = %v, want only get_internal_logs", got)
+	}
+}
+
+// A28: each new /api session reads the list; open sessions keep theirs.
+func TestSafeToolsReadPerSession(t *testing.T) {
+	fx := newSchemaFixture(t)
+	setConfig(t, fx, safeToolsYAML("get"))
+	first := publicSession(t, fx)
+	setConfig(t, fx, safeToolsYAML("search"))
+	second := publicSession(t, fx)
+	if got := toolNames(fx.ctx, t, second); !slices.Equal(got, []string{"get_internal_logs", "search"}) {
+		t.Errorf("A28 session after the edit: tools = %v, want [get_internal_logs search]", got)
+	}
+	if got := toolNames(fx.ctx, t, first); !slices.Equal(got, []string{"get", "get_internal_logs"}) {
+		t.Errorf("A28 session before the edit: tools = %v, want [get get_internal_logs]", got)
 	}
 }
 

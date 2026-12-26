@@ -148,7 +148,7 @@ guide.
 |---|---|
 | Primary transport | MCP over stdio; the client launches `mcp-server-recall serve` |
 | Local service | Streamable HTTP on `127.0.0.1:47669` by default |
-| HTTP endpoints | `/mcp` for the configured safe subset; `/mcp/internal` for local administrative clients |
+| HTTP endpoints | `/api` for the configured safe subset; `/api/internal` for local administrative clients |
 | Source of truth | BadgerDB records, Zstd-compressed before storage |
 | Search | Persistent Bleve index for BM25 plus fuzzy key matching |
 | Telemetry | UDP loopback updates every 500 ms and `telemetry.ring` snapshots every 10 seconds |

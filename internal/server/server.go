@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,7 @@ type MCPRecallServer struct {
 	stopTelemetry   chan struct{} // Signals telemetry goroutine to stop
 	startTime       time.Time     // Application start time for uptime
 	closed          atomic.Bool   // Shutdown gate
+	warned          sync.Map      // Warn-once keys for tool-list checks (0018 A12, A24)
 }
 
 // Close performs graceful shutdown of the server components.
@@ -1103,6 +1105,17 @@ func isSubDir(parent, child string) bool {
 		return false
 	}
 	return !strings.HasPrefix(rel, "..") && rel != "."
+}
+
+// publicMemoriesOnly guards a tool that reads or writes memories or the whole
+// store with no namespace argument: on /api, while the live switch is false,
+// it refuses every call (0018-MADR-serve-http-endpoints-on-api.md A24).
+func publicMemoriesOnly[In any](
+	rs *MCPRecallServer,
+	scope endpointScope,
+	handler func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error),
+) func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error) {
+	return guardMemories(rs, scope, func(context.Context, In) bool { return true }, handler)
 }
 
 func (rs *MCPRecallServer) handleExportMemories(ctx context.Context, req *mcp.CallToolRequest, args ExportMemoriesInput) (*mcp.CallToolResult, any, error) {

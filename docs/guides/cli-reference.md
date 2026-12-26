@@ -66,7 +66,7 @@ mcp-server-recall serve
 Starts all runtime components:
 
 - MCP stdio transport;
-- loopback Streamable HTTP at `/mcp` and `/mcp/internal`;
+- loopback Streamable HTTP at `/api` and `/api/internal`;
 - BadgerDB and optional Bleve index;
 - 10-second persisted telemetry snapshots;
 - 500 ms UDP dashboard telemetry;
@@ -163,7 +163,7 @@ mcp-server-recall prune dialectic_history 90
 
 The CLI accepts one namespace and an optional non-negative number of days. If
 omitted, the CLI sends 30; it does not read `defaultpurgedays` for this default.
-The server then runs `prune_records` through `/mcp/internal`.
+The server then runs `prune_records` through `/api/internal`.
 
 The age applies to session-like namespaces. `memories`, `standards`, and
 `projects` use their own semantic or structural vacuum routines, so the days

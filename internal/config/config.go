@@ -54,6 +54,7 @@ type State struct {
 	DedupThreshold       float64                    `mapstructure:"dedupThreshold"`
 	SafeTools            []string                   `mapstructure:"safeTools"`
 	SafeToolsInternal    []string                   `mapstructure:"safeToolsInternal"`
+	APIAllowMemories     bool                       `mapstructure:"apiAllowMemories"`
 	Batch                BatchConfig                `mapstructure:"batchsettings"`
 	DefaultPurgeDays     int                        `mapstructure:"defaultpurgedays"`
 	DefaultPagination    int                        `mapstructure:"default_pagination"`
@@ -137,6 +138,9 @@ func New(version string) *Config {
 		"get",
 		"list",
 	})
+
+	// /api refuses the memories namespace unless this is true (0018 A16).
+	v.SetDefault("apiAllowMemories", false)
 
 	// Default SafeToolsInternal explicitly bypassing restrictions for the internal CLI
 	v.SetDefault("safeToolsInternal", []string{
@@ -312,13 +316,13 @@ func ResolveAPIPort() int {
 	return 47669
 }
 
-// ResolveRecallURL returns the base MCP Recall URL. Defaults to http://localhost:47669/mcp,
-// overridden by MCP_REC_URL if set.
+// ResolveRecallURL returns the base recall URL, http://localhost:<port>/api,
+// overridden verbatim by MCP_REC_URL if set. CLI clients append /internal.
 func ResolveRecallURL() string {
 	if val := os.Getenv("MCP_REC_URL"); val != "" {
 		return val
 	}
-	return fmt.Sprintf("http://localhost:%d/mcp", ResolveAPIPort())
+	return fmt.Sprintf("http://localhost:%d/api", ResolveAPIPort())
 }
 
 // Name performs the Name operation.
@@ -340,6 +344,15 @@ func (c *Config) SafeToolsInternal() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return slices.Clone(c.state.SafeToolsInternal)
+}
+
+// APIAllowMemories reports whether /api serves the memories namespace
+// (0018-MADR-serve-http-endpoints-on-api.md A16). stdio and /api/internal
+// ignore it.
+func (c *Config) APIAllowMemories() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.state.APIAllowMemories
 }
 
 // DedupThreshold performs the DedupThreshold operation.

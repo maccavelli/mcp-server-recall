@@ -121,16 +121,28 @@ the same `MCP_ENDPOINT_API_PORT` or set a complete `MCP_REC_URL`.
 When `serve` is already running, these endpoints are available on loopback:
 
 ```text
-http://127.0.0.1:47669/mcp
-http://127.0.0.1:47669/mcp/internal
+http://127.0.0.1:47669/api
+http://127.0.0.1:47669/api/internal
 ```
 
-- `/mcp` exposes `safetools` plus `get_internal_logs`.
-- `/mcp/internal` exposes `safetools_internal` plus `get_internal_logs`.
+- `/api` exposes `safetools` plus `get_internal_logs`, which is always served
+  and cannot be removed by the list.
+- `/api/internal` exposes `safeToolsInternal` plus `get_internal_logs`.
 - Both are bound to `127.0.0.1` and additionally reject non-loopback peers.
 - Neither endpoint implements authentication.
+- The paths served before this release answer `410 Gone` with the body
+  `recall moved to /api and /api/internal; update MCP_REC_URL`; no tool is
+  served there. See [CHANGELOG.md](../../CHANGELOG.md).
 
-The `/mcp` endpoint is called “readonly” in one internal variable, but the
+`/api` refuses the `memories` namespace while `apiallowmemories` is `false`,
+the default: `get`, `search`, `list`, `update_in_recall` and `ingest_files`
+refuse it, and `recall`, `remember`, `forget`, `export_records` and
+`import_records` refuse every call, even when `safetools` lists them. The
+switch is read on every call, so turning it off applies to open sessions; the
+published schemas are built per session, so turning it on applies from the
+next session. stdio and `/api/internal` always serve memories.
+
+The `/api` endpoint is called “readonly” in one internal variable, but the
 default `safetools` includes `save_to_recall`; treat it as a restricted endpoint,
 not a read-only endpoint.
 
@@ -144,7 +156,7 @@ implementation relies on loopback isolation and has neither control.
 `export`, `import`, and `prune` connect to:
 
 ```text
-${MCP_REC_URL:-http://localhost:${MCP_ENDPOINT_API_PORT:-47669}/mcp}/internal
+${MCP_REC_URL:-http://localhost:${MCP_ENDPOINT_API_PORT:-47669}/api}/internal
 ```
 
 Examples:
@@ -162,10 +174,12 @@ MCP_ENDPOINT_API_PORT=48669 mcp-server-recall prune sessions 30
 Or override the whole base URL:
 
 ```bash
-MCP_REC_URL=http://localhost:48669/mcp mcp-server-recall export /allowed/path/backup.jsonl
+MCP_REC_URL=http://localhost:48669/api mcp-server-recall export /allowed/path/backup.jsonl
 ```
 
-`MCP_REC_URL` must name the base `/mcp` URL because the CLI appends `/internal`.
+`MCP_REC_URL` must name the base `/api` URL because the CLI appends `/internal`.
+When the connection fails and `MCP_REC_URL` still names the old path, the error
+adds a line saying so; the CLI does not rewrite the URL.
 
 ## Troubleshooting
 

@@ -78,9 +78,10 @@ useful local boundary, but:
 - Origin headers are not validated;
 - any process running as a local user that can reach the port may call exposed
   tools;
-- `/mcp` includes a write tool by default;
-- `get` on `/mcp` refuses `memories`, while `get` on `/mcp/internal` reads
-  memories and every other namespace;
+- `/api` includes a write tool by default;
+- `/api` refuses the `memories` namespace and the memories and whole-store
+  tools while `apiallowmemories` is `false` (the default), while
+  `/api/internal` reads memories and every other namespace;
 - `get_internal_logs` is exposed on both endpoints regardless of safe-tool YAML.
 
 The [MCP transport specification](https://modelcontextprotocol.io/specification/draft/basic/transports)

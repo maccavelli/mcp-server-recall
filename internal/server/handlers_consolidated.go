@@ -71,7 +71,7 @@ type AttributeQuery struct {
 type UniversalGetInput struct {
 	util.UniversalBaseInput
 
-	Namespace string          `json:"namespace" jsonschema:"Target domain: an authorized namespace; on stdio and /mcp/internal also 'memories', or 'all' for every namespace."`
+	Namespace string          `json:"namespace" jsonschema:"Target domain: an authorized namespace; on stdio and /api/internal (and /api when apiallowmemories is true) also 'memories', or 'all' for every namespace."`
 	Key       string          `json:"key,omitempty,omitzero" jsonschema:"The discrete key to retrieve."`
 	Keys      []string        `json:"keys,omitempty,omitzero" jsonschema:"Array of discrete keys for batch retrieval."`
 	SessionID *string         `json:"session_id,omitempty,omitzero" jsonschema:"Session trace ID for partial match lookups over session boundaries,optional"`
@@ -157,7 +157,7 @@ func (rs *MCPRecallServer) handleUniversalList(ctx context.Context, req *mcp.Cal
 			return rs.handleListCategories(ctx, req, ListCategoriesInput{})
 		}
 		return rs.handleList(ctx, req, ListMemoriesInput{})
-	case "categories":
+	case nsCategories:
 		return rs.handleListCategories(ctx, req, ListCategoriesInput{})
 	case nsSessions, nsServerStatus:
 		return rs.handleListSessions(ctx, req, ListSessionsInput{
@@ -189,36 +189,110 @@ func (rs *MCPRecallServer) handleUniversalList(ctx context.Context, req *mcp.Cal
 	}
 }
 
-// errRestrictedMemories is the /mcp get handler's refusal of memories
-// (0016-MADR-get-queries-all-namespaces.md S16).
-var errRestrictedMemories = errors.New(`namespace "memories" is not available on this endpoint; use stdio or /mcp/internal`)
+// errRestrictedMemories is /api's refusal of memories while apiallowmemories
+// is false (0018-MADR-serve-http-endpoints-on-api.md A17 to A24, A31; it
+// replaces 0016-MADR-get-queries-all-namespaces.md S16's text).
+var errRestrictedMemories = errors.New(`namespace "memories" is not available on /api (apiallowmemories is false); use stdio or /api/internal`)
+
+// nsCategories is list's memories-only pseudo-namespace (A19).
+const nsCategories = "categories"
+
+// publicMemoriesRefused reports whether a call on scope must refuse memories:
+// the scope is /api and the live switch is false, read on every call (A29).
+func (rs *MCPRecallServer) publicMemoriesRefused(scope endpointScope) bool {
+	return scope == scopePublic && !rs.apiAllowMemories()
+}
+
+// guardMemories returns handler unchanged on scopeFull. On scopePublic it
+// refuses, with errRestrictedMemories and before the handler runs, a call
+// that touches reports as reaching memories while the live switch is false.
+func guardMemories[In any](
+	rs *MCPRecallServer,
+	scope endpointScope,
+	touches func(context.Context, In) bool,
+	handler func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error),
+) func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error) {
+	if scope != scopePublic {
+		return handler
+	}
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		if rs.publicMemoriesRefused(scope) && touches(ctx, in) {
+			return nil, nil, errRestrictedMemories
+		}
+		return handler(ctx, req, in)
+	}
+}
+
+// searchHandler is search for scope: /api refuses namespace memories (A18).
+func (rs *MCPRecallServer) searchHandler(scope endpointScope) func(context.Context, *mcp.CallToolRequest, UniversalSearchInput) (*mcp.CallToolResult, any, error) {
+	return guardMemories(rs, scope, func(_ context.Context, in UniversalSearchInput) bool {
+		return in.Namespace == nsMemories
+	}, rs.handleUniversalSearch)
+}
+
+// listHandler is list for scope: /api refuses memories and its memories-only
+// pseudo-namespace categories (A19).
+func (rs *MCPRecallServer) listHandler(scope endpointScope) func(context.Context, *mcp.CallToolRequest, UniversalListInput) (*mcp.CallToolResult, any, error) {
+	return guardMemories(rs, scope, func(_ context.Context, in UniversalListInput) bool {
+		return in.Namespace == nsMemories || in.Namespace == nsCategories
+	}, rs.handleUniversalList)
+}
+
+// updateHandler is update_in_recall for scope. The store looks a record up by
+// key alone, so /api reads the record's domain first and refuses a memories
+// record under any namespace; a missing key falls through to the store's
+// error (A20). A rename whose new_key names a memories record is refused too
+// (A40), before the store's own collision error would answer.
+func (rs *MCPRecallServer) updateHandler(scope endpointScope) func(context.Context, *mcp.CallToolRequest, UpdateInRecallInput) (*mcp.CallToolResult, any, error) {
+	return guardMemories(rs, scope, func(ctx context.Context, in UpdateInRecallInput) bool {
+		if in.Namespace == nsMemories {
+			return true
+		}
+		if rs.isMemoriesRecord(ctx, in.Key) {
+			return true
+		}
+		return in.NewKey != in.Key && rs.isMemoriesRecord(ctx, in.NewKey)
+	}, rs.handleUpdateInRecall)
+}
+
+// isMemoriesRecord reports whether key names a stored record in the memories
+// domain. An empty or missing key is not one.
+func (rs *MCPRecallServer) isMemoriesRecord(ctx context.Context, key string) bool {
+	if key == "" {
+		return false
+	}
+	rec, err := rs.store.Get(ctx, key)
+	return err == nil && rec.Domain == memory.DomainMemories
+}
 
 // getHandler returns the get handler for an endpoint's scope.
-func (rs *MCPRecallServer) getHandler(scope getScope) func(context.Context, *mcp.CallToolRequest, UniversalGetInput) (*mcp.CallToolResult, any, error) {
+func (rs *MCPRecallServer) getHandler(scope endpointScope) func(context.Context, *mcp.CallToolRequest, UniversalGetInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput) (*mcp.CallToolResult, any, error) {
 		return rs.handleUniversalGetScoped(ctx, req, input, scope)
 	}
 }
 
-// handleUniversalGet is the full-scope get handler (stdio and /mcp/internal).
+// handleUniversalGet is the full-scope get handler (stdio and /api/internal).
 func (rs *MCPRecallServer) handleUniversalGet(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput) (*mcp.CallToolResult, any, error) {
-	return rs.handleUniversalGetScoped(ctx, req, input, getScopeFull)
+	return rs.handleUniversalGetScoped(ctx, req, input, scopeFull)
 }
 
-// handleUniversalGetScoped dispatches get. The full scope accepts memories on
-// every path and treats all as the every-namespace selector; the restricted
-// scope refuses memories and looks all up as an ordinary name.
-func (rs *MCPRecallServer) handleUniversalGetScoped(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput, scope getScope) (*mcp.CallToolResult, any, error) {
+// handleUniversalGetScoped dispatches get. The full scope, and /api while
+// the switch is true, accept memories on every path and treat all as the
+// every-namespace selector; /api with the switch false refuses memories and
+// looks all up as an ordinary name (A17, A25).
+func (rs *MCPRecallServer) handleUniversalGetScoped(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput, scope endpointScope) (*mcp.CallToolResult, any, error) {
 	if input.Key != "" && len(input.Keys) > 0 {
 		return nil, nil, fmt.Errorf("mutually exclusive inputs: cannot provide both 'key' and 'keys'")
 	}
 	if input.Key == "" && len(input.Keys) == 0 && input.Query == nil && input.Namespace != nsSessions && input.Namespace != nsServerStatus && input.Namespace != nsDialecticHistory {
 		return nil, nil, fmt.Errorf("key, keys array, or query strictly required")
 	}
-	if scope == getScopeRestricted && input.Namespace == nsMemories {
+	refused := rs.publicMemoriesRefused(scope)
+	if refused && input.Namespace == nsMemories {
 		return nil, nil, errRestrictedMemories
 	}
-	selectAll := scope == getScopeFull && input.Namespace == memory.ReservedNamespaceAll
+	selectAll := !refused && input.Namespace == memory.ReservedNamespaceAll
 
 	if input.Query != nil && input.Key == "" && len(input.Keys) == 0 {
 		return rs.executeAttributeGetScoped(ctx, req, input, scope)
@@ -324,17 +398,18 @@ func (rs *MCPRecallServer) getAllByKey(ctx context.Context, key string) *mcp.Cal
 
 // executeBatchGet is the full-scope batch get.
 func (rs *MCPRecallServer) executeBatchGet(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput) (*mcp.CallToolResult, any, error) {
-	return rs.executeBatchGetScoped(ctx, req, input, getScopeFull)
+	return rs.executeBatchGetScoped(ctx, req, input, scopeFull)
 }
 
 // executeBatchGetScoped reads a batch of keys. Under the all selector no
 // domain filter applies (S6); a named namespace, memories included, keeps
 // only its own records (S3).
-func (rs *MCPRecallServer) executeBatchGetScoped(ctx context.Context, _ *mcp.CallToolRequest, input UniversalGetInput, scope getScope) (*mcp.CallToolResult, any, error) {
+func (rs *MCPRecallServer) executeBatchGetScoped(ctx context.Context, _ *mcp.CallToolRequest, input UniversalGetInput, scope endpointScope) (*mcp.CallToolResult, any, error) {
 	if input.Namespace == "" {
 		return nil, nil, errors.New("batch retrieval requires a namespace")
 	}
-	if scope == getScopeRestricted && input.Namespace == nsMemories {
+	refused := rs.publicMemoriesRefused(scope)
+	if refused && input.Namespace == nsMemories {
 		return nil, nil, errRestrictedMemories
 	}
 
@@ -347,7 +422,7 @@ func (rs *MCPRecallServer) executeBatchGetScoped(ctx context.Context, _ *mcp.Cal
 
 	var targetDomain string
 	switch {
-	case scope == getScopeFull && input.Namespace == memory.ReservedNamespaceAll:
+	case !refused && input.Namespace == memory.ReservedNamespaceAll:
 		// Every domain: no isolation filter.
 	case input.Namespace == nsMemories:
 		targetDomain = memory.DomainMemories
@@ -440,19 +515,20 @@ func fanOutAttributeScan(
 
 // executeAttributeGet is the full-scope attribute get.
 func (rs *MCPRecallServer) executeAttributeGet(ctx context.Context, req *mcp.CallToolRequest, input UniversalGetInput) (*mcp.CallToolResult, any, error) {
-	return rs.executeAttributeGetScoped(ctx, req, input, getScopeFull)
+	return rs.executeAttributeGetScoped(ctx, req, input, scopeFull)
 }
 
 // executeAttributeGetScoped runs an attribute query on one named domain,
 // memories included (S4), or under the all selector across every domain (S7).
-func (rs *MCPRecallServer) executeAttributeGetScoped(ctx context.Context, _ *mcp.CallToolRequest, input UniversalGetInput, scope getScope) (*mcp.CallToolResult, any, error) {
+func (rs *MCPRecallServer) executeAttributeGetScoped(ctx context.Context, _ *mcp.CallToolRequest, input UniversalGetInput, scope endpointScope) (*mcp.CallToolResult, any, error) {
 	if input.Namespace == "" {
 		return nil, nil, errors.New("attribute retrieval requires a namespace")
 	}
-	if scope == getScopeRestricted && input.Namespace == nsMemories {
+	refused := rs.publicMemoriesRefused(scope)
+	if refused && input.Namespace == nsMemories {
 		return nil, nil, errRestrictedMemories
 	}
-	selectAll := scope == getScopeFull && input.Namespace == memory.ReservedNamespaceAll
+	selectAll := !refused && input.Namespace == memory.ReservedNamespaceAll
 
 	var targetDomain string
 	switch {

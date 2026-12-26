@@ -1,6 +1,6 @@
 ---
 status: "accepted"
-date: 2026-12-25
+date: 2026-12-26
 decision-makers: owner
 ---
 
@@ -153,6 +153,10 @@ without a namespace argument (`recall`, `remember`, `forget`,
 `export_records`, `import_records`) also refuse on `/api`, even when
 `safeTools` lists them (A24).
 
+*(Amended 2026-12-26, ruling R1, A39.)* `prune_records` is never served on
+`/api`, whatever `safeTools` and the switch say; stdio and `/api/internal`
+serve it.
+
 stdio and `/api/internal` ignore the switch and stay full, as 0016 S32 decided.
 0016's S16 restriction becomes the switch's `false` state; its S33 is closed.
 
@@ -169,7 +173,7 @@ stdio and `/api/internal` ignore the switch and stay full, as 0016 S32 decided.
 | A7 | Bind address and port | Decided: unchanged, `127.0.0.1`, `MCP_ENDPOINT_API_PORT` else 47669 | existing `TestStartStreamableHTTPAPI` |
 | A8 | CLI base URL (`export`, `import`, `prune`) | Decided: `ResolveRecallURL` default is `http://localhost:<port>/api`; the CLI appends `/internal`; `MCP_REC_URL` stays a base URL that the CLI appends `/internal` to | `TestResolveRecallURL` (default ends `/api`; override kept verbatim) |
 | A9 | CLI run with a stale `MCP_REC_URL` whose path is `/mcp` | **Decided (owner, 2026-12-25: "Print a hint (Recommended)").** When the connection fails and the `MCP_REC_URL` path is `/mcp`, the CLI error adds one line: `MCP_REC_URL ends in /mcp; recall now serves /api`. The URL is not rewritten | `TestCLIStaleRecallURLHint` (`/mcp` gets the line; `/api` and an unset value do not) |
-| A10 | Any of the fifteen `registerAll` tools named in `safeTools` | Decided (fact): registered on `/api`; none is reserved for stdio; no registration change is needed | `TestSafeToolsServesEveryTool` (all fifteen named; `tools/list` on `/api` returns each) |
+| A10 | Any of the fifteen `registerAll` tools named in `safeTools` | Decided (fact): registered on `/api`; none is reserved for stdio; no registration change is needed. *(Amended 2026-12-26, owner ruling R1, row A39.)* Except `prune_records`, which `/api` never registers: fourteen of the fifteen are served when named | `TestSafeToolsServesEveryTool` (all fifteen named; `tools/list` on `/api` returns each of the fourteen, and not `prune_records`, R1) |
 | A11 | `get_internal_logs` and the `safeTools` list | **Decided (owner, 2026-12-25: "Always on").** `get_internal_logs` stays registered on every endpoint outside the lists, as today; `safeTools` controls the fifteen `registerAll` tools only. The docs state the exception | `TestDiagnosticToolAlwaysServed` (on `/api` with the default list, with an empty list, and on `/api/internal`) |
 | A12 | A name in `safeTools` or `safeToolsInternal` that matches no tool | **Decided (owner, 2026-12-25: "Warn once per name (Recommended)").** `RegisterSafeTools` and `RegisterSafeToolsInternal` log one `Warn` per distinct unknown name per process (`unknown tool in safeTools` or `safeToolsInternal`, with the name); the name is otherwise ignored. A reload edit is caught on the next session. `get_internal_logs` counts as known | `TestUnknownSafeToolWarnsOnce` (two sessions, one log line; a second unknown name adds one more; known names log nothing) |
 | A13 | `safetools: []` | Decided (code): `/api` initializes and serves none of the fifteen tools; `get_internal_logs` is still served (A11); the existing registration log line reports count 0 | `TestSafeToolsEmptyList` |
@@ -186,9 +190,9 @@ stdio and `/api/internal` ignore the switch and stay full, as 0016 S32 decided.
 | A24 | Tools with no namespace argument that read or write memories or the whole store (`recall`, `remember`, `forget`, `export_records`, `import_records`) named in `safeTools` | **Decided (owner, 2026-12-25: "The memories switch governs them (Recommended)").** With the switch false, each refuses on `/api` with `errRestrictedMemories`, even when listed; naming one in `safeTools` while the switch is false logs one `Warn` per name per process. With it true they behave as on stdio. stdio and `/api/internal` are unaffected | `TestAPIMemoriesOff/memories_only_tools` (one subtest per tool, store unchanged), `TestAPIMemoriesOn/memories_only_tools` |
 | A25 | Switch true | Decided: `/api` matches stdio for memories. `get` is registered in the full variant (enum plus `memories` and `all`; `all` fans out over every domain including memories). `search`, `list`, `update_in_recall`, `ingest_files` accept memories | `TestAPIMemoriesOn/get_full_enum`, `/get_key`, `/get_all_selector`, `/search`, `/list`, `/update`, `/ingest` |
 | A26 | `/api/internal` and stdio | Decided (ruling 2; 0016 S32): the switch does not apply; both stay full | `TestAPIMemoriesSwitchIgnoredOffAPI` (switch false; internal and stdio `get` read memories) |
-| A27 | 0016's S16, S32 and S33 | Decided: S16's restriction becomes the switch's `false` state; S32 holds (restriction follows the registration call), with the public call now reading the switch; S33 is closed by A18 and A19. 0016 gets a dated note naming this record; its rows are not rewritten | `TestSafeGetRejectsMemories` kept green under switch false; record review |
+| A27 | 0016's S16, S32 and S33 | Decided: S16's restriction becomes the switch's `false` state; S32 holds (restriction follows the registration call), with the public call now reading the switch; S33 is closed by A18 and A19. 0016 gets a dated note naming this record; its rows are not rewritten. *(Amended 2026-12-26, owner ruling D1: "Delete the test".)* Its `dynamic_memories` subtest asserted that the public enum lists `memories` once the dynamic cache does, which A17 reverses; it is deleted as superseded by A17's `get_enum_dynamic_cache` and the handler refusals of A17 and A29 | `TestSafeGetRejectsMemories` kept green under switch false, ~~whole~~ less its deleted `dynamic_memories` subtest (D1); record review |
 | A28 | `safeTools` edited while serving | Decided (code): viper's watcher refreshes the state ([`config.go:181–197`](../../internal/config/config.go#L181)); `RegisterSafeTools` runs per new HTTP session, so the next session gets the new list and open sessions keep theirs. No `ReloadTools` call is involved | `TestSafeToolsReadPerSession` |
-| A29 | `apiallowmemories` edited while serving | Decided: the handler guard reads the live value on every call, so turning it off applies to the next call in open sessions too. `get`'s variant and the enums are chosen when the session is built, so turning it on applies from the next session | `TestAPIMemoriesSwitchReload/off_applies_next_call`, `/on_applies_next_session` |
+| A29 | `apiallowmemories` edited while serving | Decided: the handler guard reads the live value on every call, so turning it off applies to the next call in open sessions too. `get`'s variant and the enums are chosen when the session is built, so turning it on applies from the next session. *(Note 2026-12-26, owner ruling D2: "Guard reads the live switch (Recommended)".)* This holds only because `/api` always registers its public scope, with the guard in place, whatever the switch says at session build; the build-time value picks `get`'s variant and the enums only (A25). The decision is unchanged; the paired plan's Steps 3 to 5 are restated to match | `TestAPIMemoriesSwitchReload/off_applies_next_call`, `/on_applies_next_session` |
 | A30 | A config reload during an in-flight call | Out of scope: 0016 S36 holds; an in-flight call keeps the handler and value it started with | none |
 | A31 | Logs | Decided: the `starting Streamable HTTP API` line gains `paths` (`/api`, `/api/internal`); the two registration lines name `/api` and `/api/internal` instead of "secondary" and "local"; the refusal error reads `namespace "memories" is not available on /api (apiallowmemories is false); use stdio or /api/internal`; refusals are not logged separately | `TestAPIMemoriesOff/*` assert the error text; `TestAPIMux/startup_log_names_paths` |
 | A32 | Docs | Decided: every live `/mcp` mention moves to `/api`: [`README.md`](../../README.md) (endpoint table), [`client-integration.md`](../guides/client-integration.md) (Streamable HTTP, CLI connectivity, `MCP_REC_URL`), [`configuration.md`](../guides/configuration.md) (`safetools`, `safetools_internal`, new `apiallowmemories` row, `MCP_REC_URL`), [`getting-started.md`](../guides/getting-started.md), [`mcp-tools.md`](../guides/mcp-tools.md) (endpoint columns, memories row, `get` sections), [`operations-and-security.md`](../guides/operations-and-security.md), [`cli-reference.md`](../guides/cli-reference.md), [`repository-assessment.md`](../guides/repository-assessment.md). Code comments and the `UniversalGetInput.Namespace` schema text follow. Records other than 0016's note are history and are not edited | PLAN docs gate: no live `/mcp` path outside `docs/decisions/`; `make markdownlint` |
@@ -198,6 +202,8 @@ stdio and `/api/internal` ignore the switch and stay full, as 0016 S32 decided.
 | A36 | Dashboard network view | Decided: unchanged; it reports the port and HTTP clients, not a path ([`serve.go:418–428`](../../cmd/mcp-server-recall/serve.go#L418)) | existing `TestNetworkInfoFunc` |
 | A37 | Writes that cross domains by key on `/api` (`save_to_recall` reusing a key held by a memory; per-domain key checks in `delete`) | Out of scope: write-side, pre-existing, not changed by the rename or the switch; follow-up | none |
 | A38 | Rolling back the binary | Decided: the earlier binary serves `/mcp` again and ignores `apiallowmemories`; the operator restores `MCP_REC_URL` | PLAN, Rollback |
+| A39 | `prune_records` on `/api`, either switch value, listed in `safeTools` or not | **Decided (owner, 2026-12-26, ruling R1: "Never on /api").** `prune_records` is served only on stdio and `/api/internal`; `RegisterSafeTools` never registers it, whatever `safeTools` says. Naming it in `safeTools` logs one `Warn` per process, in A12's shape (`warnOnce` with `tool` and `endpoint`, [`registration.go:228`](../../internal/server/registration.go#L228), line 222 before this row): message `tool in safeTools is never served on /api`, `tool=prune_records endpoint=/api`; the name is not reported as unknown (A12). `/api/internal` keeps it under `safeToolsInternal` | `TestPruneRecordsNeverOnAPI` (listed: absent from `/api`'s `tools/list` with the switch false and true; present on `/api/internal`; one log line after two sessions; no `unknown tool` line; not listed: no line) |
+| A40 | Switch false: `update_in_recall` on `/api` whose `new_key` names an existing memories record | **Decided (owner, 2026-12-26, ruling R2: "Check the target too (Recommended)").** Refused with `errRestrictedMemories` before the store write, whatever namespace and source key the call names. Finding (read from the code, pinned by the test): a rename cannot cross into memories. Badger holds one flat keyspace ([`badger.go:1018`](../../internal/memory/badger.go#L1018)); `UpdateRecord` refuses any `new_key` that exists, in any domain, with `target key %q already exists` ([`badger.go:1038–1046`](../../internal/memory/badger.go#L1038)); and it keeps the source record's domain ([`badger.go:1054`](../../internal/memory/badger.go#L1054)). So no rename overwrites a memory or moves a record into memories. Before this row, the call on `/api` returned the store's collision error naming the key; the guard returns the `/api` refusal instead. Either reply shows that the key exists; the row does not hide existence. With the switch true, or on stdio and `/api/internal`, the store's collision error stands | `TestAPIMemoriesOff/update_rename_onto_memory` (refusal text; both records unchanged; on the full scope the same call gets the store's `already exists` error and changes nothing) |
 
 ### Ruled rows (2026-12-25)
 
@@ -291,6 +297,38 @@ the ruling. No row is open.
   (c) The commit message only, as 0016 S35. Cost: users learn of the cut-over
   from a failed connection. Test: none. **Ruled (a).**
 
+### Amendments (2026-12-26)
+
+Phase 1, pass 1 stopped on two conflicts between this record and its plan,
+found before any code was written. The owner ruled both on 2026-12-26:
+
+* **D1, "Delete the test".** 0016's `TestSafeGetRejectsMemories/dynamic_memories`
+  required the `/api` `get` enum to list `memories` once the dynamic cache
+  did; A17 drops `memories` from that enum while the switch is false. The
+  subtest is deleted as superseded by A17's own tests. A27's outcome and
+  verification are amended in the table.
+* **D2, "Guard reads the live switch (Recommended)".** The plan as written
+  registered the full scope on `/api` when the switch was true at session
+  build, so turning the switch off would never reach an open session, against
+  A29. `/api` now always registers its public scope, whose guard reads the
+  live switch on every call; the build-time value picks only `get`'s variant
+  and the enums. No decided row changes; A29 carries a note.
+
+The code review of phase 1, pass 1 returned FIX REQUIRED with one Critical
+finding and one open question. The owner ruled both on 2026-12-26:
+
+* **R1, "Never on /api".** With the switch false, `/api`'s `prune_records`
+  could still vacuum memories (`namespace` `memories` or `all`): it had no
+  handler guard, and no row covered it, so the claim that `/api` refuses
+  memories while the switch is false did not hold for it. `prune_records` is
+  now served only on stdio and `/api/internal`; naming it in `safeTools` logs
+  one warning. Row A39 is added; A10's outcome is amended (fourteen of the
+  fifteen are served on `/api` when named).
+* **R2, "Check the target too (Recommended)".** `update_in_recall` on `/api`
+  checked only the source record's domain. The rename target is now checked
+  too; row A40 records the ruling and the finding that a rename cannot cross
+  into memories in the store as it is.
+
 ### Confirmation
 
 Compliance is the tests named in the decided rows, each seen to fail on its
@@ -313,6 +351,8 @@ path, and the operator checklist completed per host. The paired plan is
   while the switch is false, as 0016 already noted for `get`.
 * Bad, because `get_internal_logs` stays outside `safeTools` (A11), so the
   list is not the whole control of `/api`.
+* Bad, because `prune_records` cannot be served on `/api` even by an owner
+  who lists it (A39); a client that needs it uses `/api/internal`.
 * Bad, because a `recall.yaml` that spells the key `safetools_internal`
   silently keeps the default internal list until its owner renames the key
   (A15); only the CHANGELOG says so.

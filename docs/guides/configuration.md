@@ -51,7 +51,7 @@ safetools:
   - get
   - list
 
-safetools_internal:
+safeToolsInternal:
   - recall
   - export_records
   - import_records
@@ -65,6 +65,8 @@ safetools_internal:
   - reload_cache
   - get_internal_logs
   - get_metrics
+
+apiallowmemories: false
 
 batchsettings:
   max_batch_size: 100
@@ -89,8 +91,9 @@ Do not reuse the example encryption key. Generate one with
 | `default_pagination` | `100` | Default search/list page size for most handlers. Session lists use 50. |
 | `authorizednamespaces` | built-in list | Allows structured dynamic domains and contributes values to generated MCP schemas. The name `all` is reserved as `get`'s every-namespace selector: listing it is allowed, but every write that names it is refused. |
 | `namespaceschemas` | none | Defines required key names for `save_to_recall` state payloads. Current validation checks for substrings in `state_data`; it does not parse JSON structurally. |
-| `safetools` | four tools | Tool subset on `/mcp`; `get_internal_logs` is registered independently. |
-| `safetools_internal` | 13 tools | Tool subset on `/mcp/internal`; `get_internal_logs` is registered independently. |
+| `safetools` | four tools | Tool subset on `/api`. `get_internal_logs` is always served outside the list; `prune_records` is never served on `/api`, and listing it logs one warning. A name that matches no tool logs one warning. Read per HTTP session. |
+| `safeToolsInternal` | 13 tools | Tool subset on `/api/internal`; `get_internal_logs` is always served outside the list. Spell the key `safeToolsInternal`: the older `safetools_internal` is not read, and the default list applies. |
+| `apiallowmemories` | `false` | When `false`, `/api` refuses the `memories` namespace (including an `update_in_recall` rename onto a memories key) and the namespace-less memories and whole-store tools (`recall`, `remember`, `forget`, `export_records`, `import_records`). When `true`, `/api` serves memories as stdio does. Either way `/api` never serves `prune_records`. Read on every call; schemas follow from the next session. stdio and `/api/internal` ignore it. |
 | `batchsettings.max_batch_size` | `100` | Maximum `SaveBatch`/batch-get size captured when the store opens. |
 | `batchsettings.load_fast_writes_enabled` | `0` | `1` doubles batch chunks and removes the inter-batch sleep. |
 
@@ -211,7 +214,7 @@ The current enforcement only tests whether the strings `DocType` and
 | `MCP_RECALL_EXPORTDIR` | Overrides `exportdir`. |
 | `MCP_RECALL_SEARCHENABLED` | Overrides `searchenabled`. |
 | `MCP_ENDPOINT_API_PORT` | Active HTTP port override. A positive integer is required; invalid values fall back to 47669. |
-| `MCP_REC_URL` | Base `/mcp` URL used by CLI clients before they append `/internal`. |
+| `MCP_REC_URL` | Base `/api` URL; the CLI appends `/internal`. |
 | `MCP_TELEMETRY_UDP_PORTS` | Comma-separated ports/ranges for live dashboard telemetry. |
 | `MCP_RECALL_SHUTDOWN_TIMEOUT_SECS` | Positive integer timeout for store background workers; default 15 seconds. |
 | `GOMEMLIMIT` | Go memory limit; the binary sets `1024MiB` when absent. |

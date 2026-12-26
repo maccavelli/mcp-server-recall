@@ -4,9 +4,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,10 +33,10 @@ var exportCmd = &cobra.Command{
 			return fmt.Errorf("failed to resolve absolute path: %w", err)
 		}
 
-		url := config.ResolveRecallURL() + "/internal"
-		fmt.Fprintf(os.Stderr, "Connecting to local recall server at %s...\n", url)
+		endpoint := config.ResolveRecallURL() + "/internal"
+		fmt.Fprintf(os.Stderr, "Connecting to local recall server at %s...\n", endpoint)
 
-		mcpClient := mcplib.NewRecallClient(url, "recall-cli")
+		mcpClient := mcplib.NewRecallClient(endpoint, "recall-cli")
 		defer mcpClient.Close()
 		go mcpClient.Start(ctx)
 
@@ -48,7 +50,7 @@ var exportCmd = &cobra.Command{
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-deadline.C:
-				return fmt.Errorf("failed to connect to recall server after 10s — is the server running?")
+				return withStaleURLHint(fmt.Errorf("failed to connect to recall server after 10s — is the server running?"))
 			case <-ticker.C:
 			}
 		}
@@ -69,6 +71,24 @@ var exportCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// staleURLHint is the line A9 adds to a failed connection while MCP_REC_URL
+// still names the path served before 0018-MADR-serve-http-endpoints-on-api.md.
+const staleURLHint = "MCP_REC_URL ends in /mcp; recall now serves /api" // 0018:old-path
+
+// withStaleURLHint adds staleURLHint to a connection failure when the
+// MCP_REC_URL path is the old one. The URL is never rewritten (A9).
+func withStaleURLHint(err error) error {
+	raw := os.Getenv("MCP_REC_URL")
+	if raw == "" {
+		return err
+	}
+	u, parseErr := url.Parse(raw)
+	if parseErr != nil || strings.TrimSuffix(u.Path, "/") != "/mcp" { // 0018:old-path
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, staleURLHint)
 }
 
 func init() {

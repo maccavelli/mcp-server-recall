@@ -71,7 +71,7 @@ remain misleading in source and are now called out explicitly.
 | Go harvesting | **Removed by 0005-MADR** | At audit time `internal/harvest` used Go AST, types, `go/packages`, `go doc`, remote module resolution, examples, interface checks, and checksums. The package no longer exists. |
 | File ingestion | Implemented with narrower formats than template | `ProcessPath` accepts Markdown, YAML, JSON, text, and XML; generated extension configuration is ignored. |
 | MCP stdio | Implemented | Primary server registers 17 tools and uses the official Go MCP SDK IO transport. |
-| Streamable HTTP | Implemented locally | `/mcp` and `/mcp/internal` bind to 127.0.0.1. Tool subsets are configurable; no authentication or Origin validation exists. |
+| Streamable HTTP | Implemented locally | `/api` and `/api/internal` bind to 127.0.0.1. Tool subsets are configurable; no authentication or Origin validation exists. |
 | CLI | Implemented | Cobra exposes configure/init, serve, dash, export, import, prune, purge, version/help, and generated completion. ~~two harvest commands~~ removed by 0005-MADR. |
 | Dashboard | Implemented with caveats | Eight pages combine UDP and persisted telemetry. Several labels/values are static, heuristic, stale, or incomplete. |
 | Installers | Implemented and released in v1.1.0 | POSIX and PowerShell scripts verify SHA-256, install per-user, and configure encryption. |
@@ -173,7 +173,7 @@ Important limitations:
 - YAML holds the key in plaintext;
 - Bleve and JSONL exports have no application encryption;
 - HTTP has no authentication and does not validate Origin;
-- `/mcp` is not read-only because `save_to_recall` is enabled by default;
+- `/api` is not read-only because `save_to_recall` is enabled by default;
 - diagnostic logs are exposed on both HTTP endpoints independently of safe
   lists;
 - path containment is lexical and does not resolve symlinks;
@@ -246,7 +246,7 @@ Remaining engineering/documentation debt:
 - keep the source fallback version synchronized with future release tags;
 - ~~fix harvest error text that recommends unused `RECALL_GO_BIN`~~ — resolved
   by 0005-MADR: the code carrying that text was deleted;
-- decide whether `/mcp` should truly be read-only and whether logs belong there;
+- decide whether `/api` should truly be read-only and whether logs belong there;
 - add explicit Origin/auth controls before any non-stdio deployment;
 - add a root license file if public reuse is intended—the audited repository
   contains no `LICENSE` file.

@@ -22,7 +22,7 @@ func TestAuditMiddleware_InitializeExtractsClient(t *testing.T) {
 
 	// Simulate an initialize request with clientInfo via Streamable HTTP.
 	body := `{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"mcp-server-brainstorm","version":"1.0.0"}}}`
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Mcp-Session-Id", "test-session-1")
 	rr := httptest.NewRecorder()
@@ -56,7 +56,7 @@ func TestAuditMiddleware_ToolCallInjectsClient(t *testing.T) {
 
 	// Simulate a tools/call request via Streamable HTTP.
 	body := `{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"search_memories","arguments":{"query":"test"}}}`
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Mcp-Session-Id", "sess-42")
 	rr := httptest.NewRecorder()
@@ -78,7 +78,7 @@ func TestAuditMiddleware_NoSessionIdPassesThrough(t *testing.T) {
 	am := newAuditMiddleware(downstream, nil)
 
 	// Request without Mcp-Session-Id should pass through unmodified.
-	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{}`)))
+	req := httptest.NewRequest(http.MethodPost, "/api", bytes.NewReader([]byte(`{}`)))
 	rr := httptest.NewRecorder()
 
 	am.ServeHTTP(rr, req)
@@ -97,7 +97,7 @@ func TestAuditMiddleware_GetRequestPassesThrough(t *testing.T) {
 
 	am := newAuditMiddleware(downstream, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api", nil)
 	req.Header.Set("Mcp-Session-Id", "abc")
 	rr := httptest.NewRecorder()
 

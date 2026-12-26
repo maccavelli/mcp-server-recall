@@ -408,11 +408,11 @@ line citations were read in this tree at `7e7bfb1` on 2026-12-24 and again on
 module sources pinned in `go.mod`, not from a live probe. The owner's
 rulings of 2026-12-25 are quoted by their answer labels in the state table.
 
-*(Note, 2026-12-25; 0018 accepted the same day, not yet built.)* A record,
-[0018-MADR-serve-http-endpoints-on-api.md](0018-MADR-serve-http-endpoints-on-api.md),
-would rename `/mcp` to `/api` and `/mcp/internal` to `/api/internal` (no
-alias), fold S16's restriction into a switch, `apiallowmemories` (default
-`false`), that also covers `search`, `list`, `update_in_recall` and
-`ingest_files` on `/api`, and so close S33. S32 would hold. Until 0018 is
-built, every row above stands as written; its plan replaces this note with the
-final one.
+*(2026-12-26, 0018)* `/mcp` and `/mcp/internal` are now `/api` and
+`/api/internal`
+([0018-MADR-serve-http-endpoints-on-api.md](0018-MADR-serve-http-endpoints-on-api.md)).
+S16's restriction is now the `apiallowmemories: false` state and covers
+`search`, `list`, `update_in_recall` and `ingest_files` as well; with the
+switch true, `/api` is a full endpoint. S33 is closed. S32 holds. The S16
+test's `dynamic_memories` subtest was deleted as superseded by 0018's A17
+tests (0018 A27, owner ruling D1).

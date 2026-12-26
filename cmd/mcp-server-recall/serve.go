@@ -234,32 +234,11 @@ func runServe(ctx context.Context, logs *mcplib.LogBuffer, reader io.ReadCloser,
 }
 
 func startStreamableHTTPAPI(ctx context.Context, mcpServer *server.MCPRecallServer, errChan chan<- error, port int) *http.Server {
-	slog.Info("starting Streamable HTTP API (MCP 2025-03-26)", "port", port)
-	streamHandler := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
-		readOnly := mcp.NewServer(&mcp.Implementation{
-			Name:    config.Name + "-readonly",
-			Version: Version,
-		}, &mcp.ServerOptions{Logger: slog.Default()})
-		mcpServer.RegisterSafeTools(readOnly)
-		return readOnly
-	}, nil)
-
-	internalStreamHandler := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
-		internalSrv := mcp.NewServer(&mcp.Implementation{
-			Name:    config.Name + "-internal",
-			Version: Version,
-		}, &mcp.ServerOptions{Logger: slog.Default()})
-		mcpServer.RegisterSafeToolsInternal(internalSrv)
-		return internalSrv
-	}, nil)
-
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", &localhostMiddleware{next: newAuditMiddleware(streamHandler, httpClients)})
-	mux.Handle("/mcp/internal", &localhostMiddleware{next: newAuditMiddleware(internalStreamHandler, nil)})
+	slog.Info("starting Streamable HTTP API (MCP 2025-03-26)", "port", port, "paths", []string{apiPath, apiInternalPath})
 
 	srv := &http.Server{
 		Addr:              "127.0.0.1:" + strconv.Itoa(port),
-		Handler:           mux,
+		Handler:           newAPIMux(mcpServer),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(_ net.Listener) context.Context { return ctx },
 	}
@@ -272,6 +251,63 @@ func startStreamableHTTPAPI(ctx context.Context, mcpServer *server.MCPRecallServ
 	}()
 
 	return srv
+}
+
+// The two Streamable HTTP routes (0018-MADR-serve-http-endpoints-on-api.md).
+const (
+	apiPath         = "/api"
+	apiInternalPath = "/api/internal"
+	// goneBody answers a request on a path served before 0018 (A3).
+	goneBody = "recall moved to /api and /api/internal; update MCP_REC_URL"
+)
+
+// newAPIMux routes /api to a per-session server holding the safeTools set and
+// /api/internal to one holding the safeToolsInternal set, each behind the
+// localhost guard and the audit layer; only /api's audit layer feeds the
+// dashboard's client registry (A1, A2, A5, A6). The paths served before 0018
+// answer 410 Gone (A3). Patterns are exact, so any other path is the mux 404
+// (A4).
+func newAPIMux(mcpServer *server.MCPRecallServer) *http.ServeMux {
+	public := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
+		srv := mcp.NewServer(&mcp.Implementation{
+			Name:    config.Name + "-readonly",
+			Version: Version,
+		}, &mcp.ServerOptions{Logger: slog.Default()})
+		mcpServer.RegisterSafeTools(srv)
+		return srv
+	}, nil)
+
+	internal := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
+		srv := mcp.NewServer(&mcp.Implementation{
+			Name:    config.Name + "-internal",
+			Version: Version,
+		}, &mcp.ServerOptions{Logger: slog.Default()})
+		mcpServer.RegisterSafeToolsInternal(srv)
+		return srv
+	}, nil)
+
+	mux := http.NewServeMux()
+	mux.Handle(apiPath, &localhostMiddleware{next: newAuditMiddleware(public, httpClients)})
+	mux.Handle(apiInternalPath, &localhostMiddleware{next: newAuditMiddleware(internal, nil)})
+	for _, old := range []string{"/mcp", "/mcp/internal"} { // 0018:old-path
+		mux.Handle(old, &localhostMiddleware{next: &goneHandler{path: old}})
+	}
+	return mux
+}
+
+// goneHandler answers an old path with 410 Gone and the move hint, logging
+// one Warn per path per mux, which is once per process (A3).
+type goneHandler struct {
+	path string
+	once sync.Once
+}
+
+// ServeHTTP performs the ServeHTTP operation.
+func (g *goneHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	g.once.Do(func() {
+		slog.Warn("request to a removed recall path; update MCP_REC_URL", "path", g.path)
+	})
+	http.Error(w, goneBody, http.StatusGone)
 }
 
 type auditMiddleware struct {

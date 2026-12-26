@@ -13,6 +13,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ingestHandler is ingest_files for scope: /api refuses an empty namespace,
+// which means memories, and memories itself, before ProcessPath (0018 A21).
+func (rs *MCPRecallServer) ingestHandler(scope endpointScope) func(context.Context, *mcp.CallToolRequest, IngestFilesInput) (*mcp.CallToolResult, any, error) {
+	return guardMemories(rs, scope, func(_ context.Context, in IngestFilesInput) bool {
+		return in.Namespace == "" || in.Namespace == memory.DomainMemories
+	}, rs.handleIngestFiles)
+}
+
 // handleIngestFiles proxies the user path down to the concurrent memory dispatcher.
 func (rs *MCPRecallServer) handleIngestFiles(ctx context.Context, req *mcp.CallToolRequest, args IngestFilesInput) (*mcp.CallToolResult, any, error) {
 	if args.Path == "" {
